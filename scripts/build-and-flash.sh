@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build M5.14 natively, then flash slot A (boot only by default).
+# Build M5.15 natively, then flash slot A (boot only by default).
 #   bash scripts/build-and-flash.sh              # INCREMENTAL build (default, no clean) + flash boot_a
 #   bash scripts/build-and-flash.sh --clean      # clean build (wipe src/out) + flash
 #   bash scripts/build-and-flash.sh --build-only

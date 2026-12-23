@@ -291,7 +291,28 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 
 	ili7807s_init_pre_pps(&ctx);
 
+	/*
+	 * M5.15 color: downstream sends DSC PPS via vendor page 0x17
+	 * reg 0x20 (panel dtsi on-command: FF 78 07 17, 20 + 5 zero
+	 * bytes + 128B PPS: 11 00 00 89 30 80 09 6C 04 38 00 0C 02 1C
+	 * 02 1C 02 00 02 0E 00 20 01 1F 00 07 00 0C 08 BB 08 7A 18 00
+	 * 10 F0 03 0C 20 00 06 0B 0B 33 ... convert_rgb=1 in PPS[4]=0x30,
+	 * bpp 8, slice 540x12). We only sent standard DSI PPS 0x0A;
+	 * Ilitek decoder may ignore it and use OTP defaults (magenta,
+	 * green missing, white text OK). Send vendor PPS verbatim
+	 * first, then standard PPS + compression mode as before.
+	 */
 	drm_dsc_pps_payload_pack(&pps, &pinfo->dsc);
+	{
+		u8 vendor_pps[1 + 5 + sizeof(pps)];
+
+		vendor_pps[0] = 0x20;
+		memset(&vendor_pps[1], 0, 5);
+		memcpy(&vendor_pps[6], &pps, sizeof(pps));
+		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x17);
+		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
+					       sizeof(vendor_pps));
+	}
 	mipi_dsi_picture_parameter_set_multi(&ctx, &pps);
 	mipi_dsi_compression_mode_multi(&ctx, true);
 

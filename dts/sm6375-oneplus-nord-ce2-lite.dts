@@ -126,11 +126,14 @@
 };
 
 &pon_pwrkey {
+	/* M5.15: power locks but no wake; pon irq must be wakeup source */
+	wakeup-source;
 	status = "okay";
 };
 
 &pon_resin {
 	linux,code = <KEY_VOLUMEUP>;
+	wakeup-source;
 	status = "okay";
 };
 
@@ -391,8 +394,17 @@
 		compatible = "ilitek,ili7807s";
 		reg = <1>;
 		spi-max-frequency = <15000000>; /* OnePlusOSS overlay:614-621 ilitek 15MHz */
+		/* M5.15 IRQ0 fix: overlay interrupts=<22 0x0> irq-gpio=<&tlmm 22
+		 * 0x2002> (:624-625) + ts_int_active pinctrl gpio22 input
+		 * bias-disable drive8 (:232-244) was missing in DTS, so pin
+		 * stayed in ABL mux/bias state and no IRQ fired. Add exact
+		 * pinctrl + irq-gpios + wakeup-source. */
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_spi_active>;
+		wakeup-source;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2412>;
 	};
@@ -1047,6 +1059,32 @@
 };
 
 &tlmm {
+	/* M5.15 touch pinctrl, OnePlusOSS overlay-common exact:
+	 * ts_int_active :232-244, reset poweron :266-278,
+	 * spi qup02 gpio45/56/57 drive6 :428-441 */
+	ts_int_active: ts-int-active-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		input-enable;
+	};
+
+	ts_reset_active: ts-reset-active-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		output-low;
+	};
+
+	ts_spi_active: ts-spi-active-state {
+		pins = "gpio45", "gpio56", "gpio57";
+		function = "qup02";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
 	panel_pins: panel-pins-state {
 		/* reset tlmm100 out, TE tlmm23 in,
 		 * bias ENP tlmm53 / ENN tlmm99 out

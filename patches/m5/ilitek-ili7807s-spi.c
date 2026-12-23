@@ -62,7 +62,7 @@
 #define ILI7807S_DEFAULT_Y	2412
 #define ILI7807S_RAW_MAX	256
 
-static bool raw_capture;
+static bool raw_capture = true; /* M5.15: capture by default, IRQ0 hunt */
 module_param(raw_capture, bool, 0644);
 MODULE_PARM_DESC(raw_capture,
 	"Clock raw bytes from the IC on IRQ and dump them (protocol unknown, off by default)");
@@ -300,8 +300,13 @@ static int ili7807s_probe(struct spi_device *spi)
 		 * debugfs against real touches.
 		 */
 		ret = devm_request_threaded_irq(dev, spi->irq, NULL,
-						ili7807s_irq, IRQF_ONESHOT,
+						ili7807s_irq,
+						IRQF_ONESHOT | IRQF_TRIGGER_FALLING,
 						"ili7807s", ts);
+		if (!ret) {
+			device_init_wakeup(dev, true);
+			enable_irq_wake(spi->irq);
+		}
 		if (ret)
 			return dev_err_probe(dev, ret, "request irq %d\n",
 					     spi->irq);
@@ -318,6 +323,8 @@ static int ili7807s_probe(struct spi_device *spi)
 			    &ili7807s_reset_fops);
 	debugfs_create_bool("raw_capture", 0644, ts->debugfs, &raw_capture);
 
+	dev_info(dev, "ili7807s irq gpio22 level=%d (idle high expected)\n",
+		 ts->reset_gpio ? gpiod_get_value_cansleep(ts->reset_gpio) : -1);
 	dev_info(dev,
 		 "ILI7807S bring-up probe ok: %dx%d, spi mode %u, %u Hz, irq %d, raw_capture=%d (no protocol decode yet)\n",
 		 ts->size_x, ts->size_y, spi->mode, spi->max_speed_hz,

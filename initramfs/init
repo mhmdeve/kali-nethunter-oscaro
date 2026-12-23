@@ -419,6 +419,20 @@ Restart=always
 RestartSec=5
 EOP
       printf '[Manager]\nRuntimeWatchdogSec=0\nRebootWatchdogSec=0\n' > /mnt/root/etc/systemd/system.conf.d/oscaro.conf
+      # M5.15 power/vol wake: logind must not suspend on power key
+      # (phosh locks; suspend resume unproven -> no wake). Vol keys
+      # are input events for phosh, not logind. Ignore idle too.
+      mkdir -p /mnt/root/etc/systemd/logind.conf.d
+      cat > /mnt/root/etc/systemd/logind.conf.d/oscaro.conf <<'EOL'
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+HandleLidSwitch=ignore
+IdleAction=ignore
+EOL
+      echo "logind-verify:"; cat /mnt/root/etc/systemd/logind.conf.d/oscaro.conf
       rm -f /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-watchdog.service
       mkdir -p /mnt/root/etc/systemd/system/graphical.target.wants
       ln -sf /usr/lib/systemd/system/phosh.service /mnt/root/etc/systemd/system/graphical.target.wants/phosh.service
