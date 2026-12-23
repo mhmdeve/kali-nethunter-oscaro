@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Setup tools and build the oscaro NetHunter Pro M5.14 images natively.
 #
-#   bash scripts/setup-and-build.sh              # setup + full build
+#   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
+#   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
 #   bash scripts/setup-and-build.sh --skip-setup # build only (tools present)
 #   bash scripts/setup-and-build.sh --setup-only # install tools only
 #   bash scripts/setup-and-build.sh --jobs 8     # parallel jobs (default: nproc)
-#   bash scripts/setup-and-build.sh --clean      # wipe src/ and out/ first
 #
 # Output: out/boot-oscaro-m5.14-7.2-oscaro-m5.14.img
 #         out/vendor_boot-oscaro-m5.14-7.2-oscaro-m5.14.img  (+ raw Image/DTB/initramfs)
@@ -34,6 +34,9 @@ while [ $# -gt 0 ]; do
 done
 
 log() { printf '\n== %s\n' "$*"; }
+# Copy only when content differs, so unchanged DTS/drivers/.config keep
+# their mtime and make does not rebuild the kernel from scratch.
+copy_if_changed() { cmp -s "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 setup_tools() {
@@ -85,17 +88,17 @@ log "Applying oscaro kernel patch + panel/touch drivers"
 if ! grep -q slice_per_pkt "$K/include/drm/drm_mipi_dsi.h"; then
   (cd "$K" && patch -p1 < "$REPO/patches/oscaro-m5.14-kernel.patch")
 fi
-cp "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
-cp "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
+copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
+copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 log "Installing oscaro DTS"
-cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
-   "$K/arch/arm64/boot/dts/qcom/"
+copy_if_changed "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
+   "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dts"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
 log "Configuring kernel (oscaro-m5.14.config)"
-cp "$REPO/config/oscaro-m5.14.config" "$K/.config"
+copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
 log "Building kernel Image + DTB (-j$JOBS)"
@@ -115,7 +118,7 @@ if [ ! -x "$BB_DIR/busybox" ] || \
   [ -f "$SRC/busybox-$BB_VER.tar.bz2" ] || \
     curl -fL "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" \
       -o "$SRC/busybox-$BB_VER.tar.bz2"
-  tar -C "$SRC" -xf "$SRC/busybox-$BB_VER.tar.bz2"
+  [ -d "$BB_DIR" ] || tar -C "$SRC" -xf "$SRC/busybox-$BB_VER.tar.bz2"
   "${BB_MAKE[@]}" defconfig >/dev/null
   # CONFIG_TC: tc.c needs TCA_CBQ_* from old kernel headers, absent on
   # current hosts. CONFIG_SHA1_HWACCEL/SHA256_HWACCEL: x86 SHA-NI only;
@@ -142,11 +145,10 @@ file "$BB_DIR/busybox" | grep -q "ARM aarch64" || {
   echo "busybox is not an arm64 binary; refusing to package it" >&2; exit 1; }
 
 log "Assembling initramfs"
-ROOT="$SRC/initramfs-root"
-rm -rf "$ROOT"
+ROOT="$SRC/initramfs-root"  # reused across builds (no clean unless --clean)
 mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,root} "$ROOT/var/run"
-cp "$SRC/busybox-$BB_VER/busybox" "$ROOT/bin/busybox"
-cp "$REPO/initramfs/init" "$ROOT/init"
+copy_if_changed "$SRC/busybox-$BB_VER/busybox" "$ROOT/bin/busybox"
+copy_if_changed "$REPO/initramfs/init" "$ROOT/init"
 chmod +x "$ROOT/init" "$ROOT/bin/busybox"
 for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln \
          lsmod insmod modprobe mdev setsid cttyhack telnetd udhcpd httpd nc ping \
@@ -159,8 +161,11 @@ done
 # linux-firmware (ath10k/qca/qcom/regulatory) for Wi-Fi/BT
 mkdir -p "$ROOT/lib/firmware/ath10k/WCN3990/hw1.0" "$ROOT/lib/firmware/qca" "$ROOT/lib/firmware/qcom" "$ROOT/usr/sbin" "$ROOT/sbin"
 FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+FWCACHE="$SRC/firmware-cache"; mkdir -p "$FWCACHE"
 for f in ath10k/WCN3990/hw1.0/board-2.bin ath10k/WCN3990/hw1.0/firmware-5.bin qca/crbtfw21.tlv qca/crnv21.bin qcom/a630_sqe.fw regulatory.db regulatory.db.p7s; do
-  [ -f "$ROOT/lib/firmware/$f" ] || curl -fsL "$FW/$f" -o "$ROOT/lib/firmware/$f" || echo "WARN firmware $f download failed"
+  mkdir -p "$FWCACHE/$(dirname "$f")"
+  [ -f "$FWCACHE/$f" ] || curl -fsL "$FW/$f" -o "$FWCACHE/$f" || echo "WARN firmware $f download failed"
+  [ -f "$FWCACHE/$f" ] && copy_if_changed "$FWCACHE/$f" "$ROOT/lib/firmware/$f"
 done
 # rmtfs/tqftpserv/oscaro-lp-vendor: build if sources present, else warn (modem/Wi-Fi need them)
 if [ -f "$REPO/initramfs/oscaro-lp-vendor.c" ]; then
@@ -173,8 +178,7 @@ printf 'root:x:0:\n' > "$ROOT/etc/group"
   > "$OUT/initramfs-$VER.cpio.gz")
 
 log "Packaging boot images (header v3)"
-VROOT="$SRC/vendor-ramdisk"
-rm -rf "$VROOT"; mkdir -p "$VROOT"
+VROOT="$SRC/vendor-ramdisk"; mkdir -p "$VROOT"  # reused, no clean
 printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 (cd "$VROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
   > "$SRC/vendor-ramdisk.cpio.gz")
