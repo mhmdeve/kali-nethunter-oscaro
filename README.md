@@ -209,14 +209,19 @@ Work in progress. Milestones:
   panic, battery 9%. Image was valid locally; likely
   fastboot sparse don't-care chunks left old userdata
   bytes where the journal superblock should land.
-  M4.3 (built, test pending): no-journal ext4 fix —
-  builder makes 4G ext4, 4K blocks, `mke2fs -O
+  M4.3 (flashed, **KALI BOOTED 2026-12-23**): no-journal
+  ext4 fix — builder makes 4G ext4, 4K blocks, `mke2fs -O
   ^has_journal`, fsck-gated; init mounts
   `rw,noatime,noload`. Add journal later in Kali with
   `resize2fs` + `tune2fs -j`. **No Kali rootfs in the
-  M4.3 zip**; userdata already erased in M4.2. See
-  `docs/README-TEST-M4.3.md`. Unproven: systemd boot
-  from userdata, display persistence, ssh under Kali.
+  M4.3 zip**; userdata already erased in M4.2. **Device
+  result:** Kali NetHunter banner on screen, display
+  staying, charging at 9%, `wlan0` present, Wi-Fi scan
+  working inside Kali and **Wi-Fi connected** via
+  `wpa_supplicant` (no NetworkManager/`nmcli` in the
+  minimal rootfs; SSID/password not recorded here).
+  See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
+  BT hci0, monitor/injection, audio, modem data.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See

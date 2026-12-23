@@ -150,3 +150,11 @@ sha256 (test package, not committed):
 d5f5b8a46b57ccb4270b61ddfd5832b2aff5664dea6f4c1ab136de4c6fb05b0f  boot-oscaro-m4.3-7.2-oscaro-m4.3.img
 b78303e4eaf1871634e8b981eb383e345938ea548bca6a8ba40ceb29bb3f3185  vendor_boot-oscaro-m4.3-7.2-oscaro-m4.3.img
 e681ca61da08b71058f812077c30ddfed6687de7bebb736d65ed83ba1a133fe7  initramfs-7.2-oscaro-m4.3.cpio.gz
+
+M4.3 device-tested 2026-12-23: KALI BOOTED from internal
+userdata - Kali NetHunter banner on screen, display
+staying, charging batt=9%, wlan0 present. Wi-Fi scan
+working inside Kali; Wi-Fi CONNECTED via wpa_supplicant
+(no nmcli/NetworkManager in minimal rootfs; SSID and
+password not recorded). GUI/touch, BT hci0,
+monitor/injection, audio, modem data unproven.
