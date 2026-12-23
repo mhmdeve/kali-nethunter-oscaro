@@ -100,22 +100,40 @@ make -C "$K" "${MAKE_ARGS[@]}" -j"$JOBS" Image \
 
 log "Building static arm64 busybox for initramfs"
 BB_VER="1.37.0"
-if [ ! -x "$SRC/busybox-$BB_VER/busybox" ]; then
+BB_DIR="$SRC/busybox-$BB_VER"
+# Always target arm64, even on an x86_64 host: pass ARCH/CROSS_COMPILE to
+# every busybox make invocation (defconfig included), not just the build.
+BB_MAKE=(make -C "$BB_DIR" ARCH=arm64)
+[ "$(uname -m)" = "aarch64" ] || BB_MAKE+=(CROSS_COMPILE=aarch64-linux-gnu-)
+# Rebuild if missing, or if a previous run left a non-arm64 binary behind.
+if [ ! -x "$BB_DIR/busybox" ] || \
+   ! file "$BB_DIR/busybox" | grep -q "ARM aarch64"; then
   [ -f "$SRC/busybox-$BB_VER.tar.bz2" ] || \
     curl -fL "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" \
       -o "$SRC/busybox-$BB_VER.tar.bz2"
   tar -C "$SRC" -xf "$SRC/busybox-$BB_VER.tar.bz2"
-  make -C "$SRC/busybox-$BB_VER" defconfig >/dev/null
-  sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
-    "$SRC/busybox-$BB_VER/.config"
-  if [ "$(uname -m)" = "aarch64" ]; then
-    make -C "$SRC/busybox-$BB_VER" -j"$JOBS"
-  else
-    make -C "$SRC/busybox-$BB_VER" -j"$JOBS" \
-      CROSS_COMPILE=aarch64-linux-gnu-
-  fi
+  "${BB_MAKE[@]}" defconfig >/dev/null
+  # CONFIG_TC: tc.c needs TCA_CBQ_* from old kernel headers, absent on
+  # current hosts. CONFIG_SHA1_HWACCEL/SHA256_HWACCEL: x86 SHA-NI only;
+  # busybox 1.37.0 sha1_end references sha1_process_block64_shaNI
+  # unguarded, so arm64 builds fail with it enabled.
+  for sym in STATIC TC SHA1_HWACCEL SHA256_HWACCEL; do
+    case "$sym" in
+      STATIC) val="CONFIG_STATIC=y" ;;
+      *)      val="# CONFIG_$sym is not set" ;;
+    esac
+    if grep -qE "^(# )?CONFIG_$sym(=| )" "$BB_DIR/.config"; then
+      sed -i -E "s@^(# )?CONFIG_$sym(=.*| is not set)\$@$val@" "$BB_DIR/.config"
+    else
+      printf '%s\n' "$val" >> "$BB_DIR/.config"
+    fi
+  done
+  "${BB_MAKE[@]}" olddefconfig </dev/null >/dev/null
+  "${BB_MAKE[@]}" -j"$JOBS"
 fi
-file "$SRC/busybox-$BB_VER/busybox"
+file "$BB_DIR/busybox"
+file "$BB_DIR/busybox" | grep -q "ARM aarch64" || {
+  echo "busybox is not an arm64 binary; refusing to package it" >&2; exit 1; }
 
 log "Assembling initramfs"
 ROOT="$SRC/initramfs-root"
