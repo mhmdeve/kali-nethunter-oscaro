@@ -185,23 +185,39 @@ systemctl enable NetworkManager.service seatd.service \
 mkdir -p /etc/systemd/system/phosh.service.d
 cat > /etc/systemd/system/phosh.service.d/oscaro.conf <<'EOF'
 [Unit]
-Conflicts=getty@tty1.service
 After=seatd.service systemd-user-sessions.service
 Wants=seatd.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
 
 [Service]
 User=kali
-TTYPath=/dev/tty1
+# Packaged unit: capsh wrapper + ExecStartPost chvt 7 + TTYVHangup=yes
+# -> phosh-session killed by SIGHUP instantly on device (M5.4 full).
+# Direct start, no chvt, no vhangup.
+ExecStart=
+ExecStart=/usr/bin/phosh-session
+ExecStartPost=
+TTYPath=/dev/tty7
+TTYReset=no
+TTYVHangup=no
+TTYVTDisallocate=no
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 PAMName=login
 Environment=LIBSEAT_BACKEND=seatd
+Environment=WLR_RENDERER=pixman
 Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
+Environment=WLR_NO_HARDWARE_CURSORS=1
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+Environment=GALLIUM_DRIVER=llvmpipe
+Environment=MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+Environment=__GLX_VENDOR_LIBRARY_NAME=mesa
 Environment=XDG_SESSION_TYPE=wayland
 Environment=XDG_CURRENT_DESKTOP=Phosh:GNOME
 Restart=on-failure
-RestartSec=3
+RestartSec=5
 EOF
 if ! systemctl cat phosh.service >/dev/null 2>&1; then
   warn "no packaged phosh.service; writing /etc/systemd/system/phosh.service"
@@ -231,6 +247,11 @@ RestartSec=3
 WantedBy=graphical.target
 EOF
 fi
+# systemd RuntimeWatchdogSec owns /dev/watchdog; the old petter
+# service loops 'Device or resource busy' -- disable it.
+mkdir -p /etc/systemd/system.conf.d
+printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=2min\n' > /etc/systemd/system.conf.d/oscaro.conf
+systemctl disable --now oscaro-watchdog.service 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable phosh.service || die "enabling phosh.service failed"
 systemctl set-default graphical.target || warn "set-default graphical.target failed"
