@@ -151,19 +151,37 @@ Work in progress. Milestones:
   `scripts/write-kali-sd-rootfs.sh` writes the card on a PC).
   Charging control still none — charge in Android.
   See `docs/README-TEST-M3.md`.
-- **M4 (built, test pending):** Kali NetHunter minimal arm64
-  rootfs on SD (userdata untouched, SD erase authorized;
-  `scripts/write-kali-sd-rootfs.sh`, removable-device check),
-  systemd + ssh over USB gadget + iw/aircrack, init
-  USB+modem first then switch_root to SD. Display keepalive
-  traced from OnePlusOSS: panel ULPS/DCS backlight (no WLED),
-  `mdss_dsi0 refgen-supply=<&refgen>` — mainline has no
-  mdss/dsi consumer, so refgen was disabled ~45 s and scanout
-  died black; M4 sets `&refgen regulator-always-on` + rootfs
-  display service. No Phosh yet (no DPU/panel/touch driver;
-  fbcon Kali banner+login is the M4 milestone). Unproven:
-  display persistence, switch_root, ssh, GUI.
-  See `docs/README-TEST-M4.md`.
+- **M4 (flashed, device result 2026-12-23):** Kali NetHunter
+  minimal arm64 rootfs on SD (userdata untouched, SD erase
+  authorized; `scripts/write-kali-sd-rootfs.sh`,
+  removable-device check), systemd + ssh over USB gadget +
+  iw/aircrack, init USB+modem first then switch_root to SD.
+  Display keepalive traced from OnePlusOSS: panel ULPS/DCS
+  backlight (no WLED), `mdss_dsi0 refgen-supply=<&refgen>` —
+  mainline has no mdss/dsi consumer, so refgen was disabled
+  ~45 s and scanout died black; M4 sets
+  `&refgen regulator-always-on` + rootfs display service.
+  No Phosh yet (no DPU/panel/touch driver; fbcon Kali
+  banner+login is the M4 milestone). **Device result:
+  KERNEL PANIC `Attempted to kill init!
+  exitcode=0x00000007`** after SD switch_root — systemd died
+  as PID 1 (SIGBUS/exit 7) with no validation or fallback;
+  card `/`, `/etc`, `/usr` 2770 modes were fixed to 755 and
+  the same panic repeated. See `docs/README-TEST-M4.md`.
+  M4.1 (built, test pending): supervised fallback so rootfs
+  init death can never panic again — validate rootfs before
+  switch (marker, systemd+linker executable, chmod 755+g-s,
+  fstab `/dev/mmcblk0p1`, full-read I/O check, chroot
+  test-exec), telnet up before the rootfs attempt, systemd
+  runs as PID 1 of a child PID namespace
+  (`unshare -p -m -f`) while initramfs init stays PID 1;
+  systemd exit/signal returns to init for error dump +
+  telnet shell. Kernel Image/DTB unchanged from M4.
+  **No Kali rootfs in the M4.1 zip** (already on the card),
+  no card rewrite; optional `scripts/patch-card-m4.1.sh`.
+  Unproven: systemd boot in PID namespace on device,
+  display persistence, ssh, GUI.
+  See `docs/README-TEST-M4.1.md`.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See

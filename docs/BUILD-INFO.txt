@@ -105,3 +105,21 @@ b78303e4eaf1871634e8b981eb383e345938ea548bca6a8ba40ceb29bb3f3185  vendor_boot-os
 1b55e292bc2f09d33397b0a680c581688cd0fdeced44269606249e6468eee8b0  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m4.dtb
 08e672b68e0427e60b8cb312bbc8cbae3e7052fbc0dfdc2077b34abc4748e693  initramfs-7.2-oscaro-m4.cpio.gz
 098254eeb2d4414d9f16246a3fe9966a591dde2805e7f9458113a6068e85f962  kali-oscaro-m4-rootfs.tar.gz
+
+M4 device-tested 2026-12-23: KERNEL PANIC Attempted to kill
+init exitcode=0x00000007 after SD Kali switch_root (systemd
+died as PID 1, no validation/fallback). Card perms later fixed
+(/, /etc, /usr 755), same panic on retry.
+M4.1 built, test pending: supervised fallback - validate
+rootfs (marker, systemd+linker exec, chmod 755+g-s, fstab
+/dev/mmcblk0p1, full read I/O check, chroot test-exec) before
+switch; telnet up before rootfs attempt; systemd runs as
+PID 1 of child PID namespace (busybox unshare -p -m -f),
+initramfs init stays PID 1, systemd death -> rc dump +
+telnet shell, NO panic. Kernel Image/DTB unchanged from M4
+(7.2.0-oscaro-m4). NO Kali rootfs in M4.1 zip (already on
+card), no card rewrite; optional scripts/patch-card-m4.1.sh.
+sha256 (test package, not committed):
+6f64c315347f223ccbdfa90c221e434edb356b1a7ea8012a94d07af2b31d24de  boot-oscaro-m4.1-7.2-oscaro-m4.1.img
+b78303e4eaf1871634e8b981eb383e345938ea548bca6a8ba40ceb29bb3f3185  vendor_boot-oscaro-m4.1-7.2-oscaro-m4.1.img
+f4da9469da6dcf3f518a87cfe712d53e08bb12b2cba7c2f918a1999aefe4d120  initramfs-7.2-oscaro-m4.1.cpio.gz
