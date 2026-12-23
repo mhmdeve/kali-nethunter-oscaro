@@ -16,8 +16,13 @@ done
 BOOT=$(ls boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
 VENDOR=$(ls vendor_boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
 USERDATA_IMG=$(ls userdata-kali-m5.14-full.img 2>/dev/null | head -1 || true)
-[ -n "$BOOT" ] && [ -n "$VENDOR" ] && [ -f vbmeta-disabled.img ] || {
-  echo "ERROR: boot/vendor_boot/vbmeta-disabled images not found in $(pwd)"; exit 1; }
+[ -n "$BOOT" ] && [ -n "$VENDOR" ] || {
+  echo "ERROR: boot/vendor_boot images not found in $(pwd) (ls boot-oscaro-m5.14-*.img vendor_boot-oscaro-m5.14-*.img)"; exit 1; }
+# Native build has no vbmeta in repo: generate disabled AVB image (flags=3, same as avbtool --flags 3)
+if [ ! -f vbmeta-disabled.img ]; then
+  python3 -c "import struct; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open('vbmeta-disabled.img','wb').write(b)"
+  echo "generated vbmeta-disabled.img (AVB flags=3)"
+fi
 
 FLASH_USERDATA=0; YES=0
 for a in "$@"; do case "$a" in
@@ -33,7 +38,7 @@ echo "== Checksums"
 if ls sha256sums*.txt >/dev/null 2>&1; then
   for s in sha256sums*.txt; do
     # only verify files present in this folder
-    grep -E "  ($BOOT|$VENDOR|vbmeta-disabled.img|userdata-kali-m5.14-full.img|kali-oscaro-m5.14-full-rootfs.tar.gz)$" "$s" \
+    grep -E "  ($BOOT|$VENDOR|userdata-kali-m5.14-full.img|kali-oscaro-m5.14-full-rootfs.tar.gz)$" "$s" \
       | sha256sum -c - || { echo "ERROR: checksum mismatch ($s)"; exit 1; }
   done
 else echo "no sha256sums file, skipping"; fi

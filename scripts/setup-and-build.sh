@@ -203,6 +203,6 @@ python3 "$REPO/scripts/mkbootimg_oscaro.py" verify \
 dtc -I dtb -O dts -o /dev/null "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
   && echo "dtc round-trip OK"
 
-cp "$REPO/vbmeta-disabled.img" "$OUT/" 2>/dev/null || echo "WARN vbmeta-disabled.img not in repo - use release zip copy"
+python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
 (cd "$OUT" && sha256sum * > sha256sums.txt && ls -lh && cat sha256sums.txt)
 log "Done. Test on the INACTIVE slot only — see docs/README-TEST.md"
