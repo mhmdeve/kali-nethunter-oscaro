@@ -105,8 +105,8 @@ static const struct drm_dsc_config ili7807s_dsc = {
 	.dsc_version_major = 1,
 	.dsc_version_minor = 1,
 	.slice_height = 12,
-	.slice_width = 540,
-	.slice_count = 2,
+	.slice_width = 1080, /* M5.6: single slice, 1 DSC block */
+	.slice_count = 1,
 	.bits_per_component = 8,
 	.bits_per_pixel = 8 << 4,
 	.block_pred_enable = true,
@@ -147,7 +147,7 @@ static const struct drm_dsc_config ili7807s_dsc = {
 		{ 7, 13, DSC_BPG_OFFSET(-12) },
 		{ 13, 15, DSC_BPG_OFFSET(-12) },
 	},
-	.slice_chunk_size = 540,
+	.slice_chunk_size = 1080,
 	.initial_dec_delay = 526,
 	.final_offset = 4336,
 	.scale_increment_interval = 287,
@@ -449,7 +449,7 @@ static int ili7807s_panel_probe(struct mipi_dsi_device *dsi)
 	dsi->dsc = &pinfo->dsc;
 	dsi->lanes = 4;
 	/* qcom,mdss-dsc-slice-per-pkt = <2> (panel dtsi) */
-	dsi->slice_per_pkt = 2;
+	dsi->slice_per_pkt = 1; /* M5.6 single slice */
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
