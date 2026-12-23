@@ -30,6 +30,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/clock/qcom,sm6375-dispcc.h>
 #include "sm6375.dtsi"
 #include "pm6125.dtsi"
 /* Stock 3000 DTB: pmk8350 reg=<6 0> (SID6, as pdx225); SID0 collides pm6125@0 */
@@ -64,7 +65,12 @@
 			clocks = <&gcc GCC_DISP_AHB_CLK>,
 				 <&gcc GCC_DISP_HF_AXI_CLK>,
 				 <&gcc GCC_DISP_THROTTLE_CORE_CLK>,
-				 <&gcc GCC_DISP_GPLL0_DIV_CLK_SRC>;
+				 <&gcc GCC_DISP_GPLL0_DIV_CLK_SRC>,
+				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+				 <&dispcc DISP_CC_MDSS_PCLK0_CLK>,
+				 <&dispcc DISP_CC_MDSS_BYTE0_CLK>,
+				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
 		};
 	};
 
@@ -546,7 +552,7 @@
 		#clock-cells = <1>;
 		#reset-cells = <1>;
 		#power-domain-cells = <1>;
-		status = "disabled"; /* M2.1 white-screen bisect: GPU/GMU/dispcc off, firmware absent anyway */
+		status = "okay"; /* M3.1: dispcc alone on, simplefb claims MDSS clocks */
 	};
 };
 
@@ -582,10 +588,26 @@
 
 	bluetooth {
 		compatible = "qcom,wcn3990-bt";
+		/* downstream blair.dtsi bt_wcn3990: bt-sw-ctrl-gpio tlmm69,
+		 * io=L9A xtal=L16A core/RFA=L2A pa/CH0=L23A (+CH1=L21A icnss) */
+		enable-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
 		vddio-supply = <&pm6125_l9>;
 		vddxo-supply = <&pm6125_l16>;
 		vddrf-supply = <&pm6125_l2>;
 		vddch0-supply = <&pm6125_l23>;
+		vddch1-supply = <&pm6125_l21>;
+		firmware-name = "crnv21.bin";
 		max-speed = <3200000>;
 	};
+};
+
+/* M3.1: modem remoteproc - ath10k_snoc WLFW QMI service lives in modem
+ * firmware; without mss running, wifi probe succeeds silently and no
+ * wlan0 ever appears (M3 device result). Driver Q6V5_MSS was =m in M3
+ * (initramfs has no modules) and node was disabled: both fixed.
+ * firmware-name file is stock modem.mbn, NOT in zip/repo: init copies
+ * it from the phone's own modem partition (read-only) at boot. */
+&remoteproc_mss {
+	firmware-name = "qcom/sm6375/oscaro/modem.mbn";
+	status = "okay";
 };

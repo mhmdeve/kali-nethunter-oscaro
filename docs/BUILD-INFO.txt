@@ -23,5 +23,14 @@ UFS enable -EIO failed; screen white -> black, LCD on.
 M2.1 device-tested 2026-12-23: UFS PROVEN - Samsung KM2L9001CM-B518 125GB, sda-sdf all
 LUNs/partitions, probe returned 0; SD + battery kept; screen boot logs/Tux then text
 goes away (dark, backlight on, consoleblank=0 confirmed).
-M3 built, test pending (display persistence, Wi-Fi/BT firmware load, SD switch_root,
-monitor/injection, charging control all unproven).
+M3 device-tested 2026-12-23: ath10k_snoc loaded, NO wlan0 (lo/usb0 only),
+Bluetooth stack up, no HCI device, regulatory.db missing, backlight empty,
+batt 9%, screen text then black.
+M3.1 built, test pending: modem remoteproc okay + CONFIG_QCOM_Q6V5_MSS=y,
+BT gpio69 from downstream, firmware embedded in initramfs (not repo),
+dispcc display test. sha256 (test package, not committed):
+e19938f09df344768a1648e40f5b6294a3ae5be8e7a987e8cc37d7d9cdc96cc1  boot-oscaro-m3.1-7.2-oscaro-m3.1.img
+51ab83ec945500699ac4661ae0a2920e8b424601eb18b30cff0aecf95195f6ca  vendor_boot-oscaro-m3.1-7.2-oscaro-m3.1.img
+3a126cb0043da2f039e563355e681a110c07f99f36a52b195a8dd26a50c3b8df  Image-7.2-oscaro-m3.1
+dca331122d2bfb2a56738221ea4f8b7fd3b48e7d531333e3aa20ef463911d1c7  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.1.dtb
+0473447a545df7adb2b730d3224ae3f9f39a781d3b5af3ab79f8d7b34ef1d4b6  initramfs-7.2-oscaro-m3.1.cpio.gz

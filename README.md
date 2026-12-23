@@ -51,7 +51,21 @@ Work in progress. Milestones:
   then text goes away (dark, backlight on, tty0 echo invisible,
   `consoleblank=0` confirmed) = scanout/clock gating after splash.
   See `docs/README-TEST-M2.1.md`.
-- **M3 (built, device test pending):** display persistence attempt
+- **M3 (flashed, device results 2026-12-23):** ath10k_snoc driver
+  loaded but **no wlan0** (only lo/usb0 — WLFW QMI service from modem
+  firmware never came up: modem remoteproc node disabled +
+  `CONFIG_QCOM_Q6V5_MSS=m`, initramfs has no modules), Bluetooth
+  stack up but **no HCI device**, regulatory.db missing, backlight
+  dir empty, battery 9%, screen text then black.
+  M3.1 (built, test pending): modem remoteproc node okay +
+  `CONFIG_QCOM_Q6V5_MSS=y`, BT enable gpio69 (`bt-sw-ctrl-gpio`,
+  from downstream) + vddch1, Wi-Fi/BT firmware embedded in
+  initramfs (linux-firmware/wireless-regdb, redistributable —
+  **not in this repo**; stock modem.mbn copied read-only from the
+  phone's own modem partition at boot, never committed), dispcc
+  enabled alone as display test (GPU/GMU stay off, simplefb claims
+  DISP_CC clocks). See `docs/README-TEST-M3.1.md`.
+- **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner
   to tty0 every 15 s; GPU/GMU/dispcc stay off), Wi-Fi WCN3990
