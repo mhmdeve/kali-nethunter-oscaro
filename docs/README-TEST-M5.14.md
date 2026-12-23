@@ -1,6 +1,8 @@
 # M5.14 glycin fix (boot only) + full GUI rootfs
 Root cause phosh crash: Gtk glycin bwrap svg loader exit 1 on
-image-missing.svg. Fix: GDK_PIXBUF_DISABLE_GLYCIN=1 in
+image-missing.svg. GDK_PIXBUF_DISABLE_GLYCIN=1 does not exist and did
+nothing (device still crashed). Correct fix, verified in rootfs
+libglycin 4.0.5 strings: GLYCIN_DISABLE_SANDBOX=i-know-the-risks in
 oscaro-phosh-debug, oscaro-phosh-session, phosh.service override
 (Environment=), /etc/environment.d/oscaro-glycin.conf.
 Init (root) writes all three on boot, so existing userdata is
@@ -12,7 +14,7 @@ fastboot erase dtbo_a
 fastboot flash vbmeta_a vbmeta-disabled.img
 fastboot --set-active=a
 fastboot reboot
-Test: photo GUI; ssh grep GDK_PIXBUF /usr/local/sbin/oscaro-phosh-*;
+Test: photo GUI; ssh grep GLYCIN /usr/local/sbin/oscaro-phosh-*;
 cat /var/log/oscaro-phosh.log
 Rollback M5.13.
 
@@ -28,3 +30,14 @@ Then M5.14 boot above. Journal created on-device first boot
 (no journal in image: fastboot sparse don't-care). After boot:
 resize2fs /dev/disk/by-partlabel/userdata  (grow to partition)
 oscaro-wifi "SSID" "PASSWORD"
+
+## Native build modem/regulatory fix
+setup-and-build.sh now builds rmtfs+tqftpserv static arm64 from
+linux-msm sources (udev sysattr stub in patches/udev-stub) instead of
+warn-and-skip, and fetches regulatory.db/.p7s from wireless-regdb
+(linux-firmware URL 404s). Firmware downloads fail loud. Init also
+copies modem/WLAN fw into rootfs /usr/lib/firmware so remoteproc
+autostart under systemd finds modem.mdt.
+Local: git pull && bash scripts/build-and-flash.sh
+Quick test without rebuild (ssh): export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
+in phosh env / systemctl restart phosh after editing session script.

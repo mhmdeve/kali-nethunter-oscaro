@@ -13,7 +13,7 @@ mkdir -p "$R/usr/local/sbin" "$R/etc/systemd/system/phosh.service.d" "$R/etc/sys
 cat > "$R/usr/local/sbin/oscaro-phosh-debug" <<'EOP'
 #!/bin/sh
 exec >>/var/log/oscaro-phosh.log 2>&1
-export GDK_PIXBUF_DISABLE_GLYCIN=1
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
 ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
@@ -27,7 +27,7 @@ EOP
 cat > "$R/usr/local/sbin/oscaro-phosh-session" <<'EOS'
 #!/bin/sh
 exec >>/var/log/oscaro-phosh.log 2>&1
-export GDK_PIXBUF_DISABLE_GLYCIN=1
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
@@ -56,11 +56,11 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 PAMName=login
-Environment=GDK_PIXBUF_DISABLE_GLYCIN=1
+Environment=GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 Restart=always
 RestartSec=5
 EOP
-mkdir -p "$R/etc/environment.d"; printf 'GDK_PIXBUF_DISABLE_GLYCIN=1\n' > "$R/etc/environment.d/oscaro-glycin.conf"
+mkdir -p "$R/etc/environment.d"; printf 'GLYCIN_DISABLE_SANDBOX=i-know-the-risks\n' > "$R/etc/environment.d/oscaro-glycin.conf"
 printf '[Manager]\nRuntimeWatchdogSec=0\nRebootWatchdogSec=0\n' > "$R/etc/systemd/system.conf.d/oscaro.conf"
 printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' > "$R/etc/systemd/journald.conf.d/oscaro.conf"
 chmod 2755 "$R/var/log/journal" 2>/dev/null || chmod 755 "$R/var/log/journal"

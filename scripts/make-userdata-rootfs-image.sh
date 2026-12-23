@@ -40,9 +40,9 @@ find "$TMP" -type d ! -perm -u+rwx -exec chmod u+rwx {} + 2>/dev/null || true
 printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime,data=ordered,barrier=1,commit=5 0 1\n' > "$TMP/etc/fstab"
 grep -q kali.download "$TMP/etc/apt/sources.list" || { echo "ERROR apt mirror not kali.download"; exit 1; }
 grep -q 'APT::Sandbox::User "root"' "$TMP/etc/apt/apt.conf.d/99oscaro" || { echo "ERROR apt sandbox root config missing"; exit 1; }
-grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/usr/local/sbin/oscaro-phosh-session" || { echo "ERROR glycin fix missing in session"; exit 1; }
-grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/usr/local/sbin/oscaro-phosh-debug" || { echo "ERROR glycin fix missing in debug"; exit 1; }
-grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/etc/systemd/system/phosh.service.d/oscaro.conf" || { echo "ERROR glycin fix missing in override"; exit 1; }
+grep -q GLYCIN_DISABLE_SANDBOX=i-know-the-risks "$TMP/usr/local/sbin/oscaro-phosh-session" || { echo "ERROR glycin fix missing in session"; exit 1; }
+grep -q GLYCIN_DISABLE_SANDBOX=i-know-the-risks "$TMP/usr/local/sbin/oscaro-phosh-debug" || { echo "ERROR glycin fix missing in debug"; exit 1; }
+grep -q GLYCIN_DISABLE_SANDBOX=i-know-the-risks "$TMP/etc/systemd/system/phosh.service.d/oscaro.conf" || { echo "ERROR glycin fix missing in override"; exit 1; }
 [ -x "$TMP/usr/local/sbin/oscaro-phosh-session" ] || { echo "ERROR session script not executable"; exit 1; }
 rm -f "$OUT"
 mke2fs -q -t ext4 -b 4096 -O metadata_csum,64bit,^has_journal -L OSCARO_ROOT -d "$TMP" "$OUT" "$SIZE"

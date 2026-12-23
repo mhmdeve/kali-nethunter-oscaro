@@ -78,7 +78,7 @@ fastboot --set-active=a
 echo "== Rebooting into Kali (slot a)"
 fastboot reboot
 cat <<'EOF'
-Test: photo GUI; ssh root@172.16.42.1 (USB) - grep GDK_PIXBUF /usr/local/sbin/oscaro-phosh-*; cat /var/log/oscaro-phosh.log
+Test: photo GUI; ssh root@172.16.42.1 (USB) - grep GLYCIN /usr/local/sbin/oscaro-phosh-*; cat /var/log/oscaro-phosh.log
 Wi-Fi: oscaro-wifi "SSID" "PASSWORD"   Grow rootfs: resize2fs /dev/disk/by-partlabel/userdata
 Rollback: fastboot --set-active=b && fastboot reboot   (slot B untouched;
 if userdata was flashed, Android on B needs userdata format + restore)

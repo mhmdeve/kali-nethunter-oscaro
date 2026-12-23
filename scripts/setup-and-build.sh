@@ -46,7 +46,7 @@ setup_tools() {
     $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y \
       build-essential bc flex bison libssl-dev libelf-dev cpio \
       device-tree-compiler clang lld llvm gcc-aarch64-linux-gnu \
-      curl xz-utils python3 file
+      curl xz-utils python3 file git
   elif command -v dnf >/dev/null; then
     $SUDO dnf install -y gcc make bc flex bison openssl-devel elfutils-libelf-devel \
       cpio dtc clang lld llvm gcc-aarch64-linux-gnu curl xz python3 file
@@ -158,20 +158,61 @@ for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln 
          switch_root sync halt unshare blkdiscard blockdev losetup stat tr cut sort uniq wc sha256sum md5sum base64 xxd od strings readlink realpath timeout flock setsid nohup; do
   ln -sf busybox "$ROOT/bin/$a"
 done
-# linux-firmware (ath10k/qca/qcom/regulatory) for Wi-Fi/BT
+# linux-firmware (ath10k/qca/qcom) for Wi-Fi/BT. regulatory.db moved out
+# of linux-firmware into wireless-regdb (old URL 404s -> native M5.14
+# shipped without it, cfg80211 load -2). Fail loud: no silent warn.
 mkdir -p "$ROOT/lib/firmware/ath10k/WCN3990/hw1.0" "$ROOT/lib/firmware/qca" "$ROOT/lib/firmware/qcom" "$ROOT/usr/sbin" "$ROOT/sbin"
 FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+REGDB=https://git.kernel.org/pub/scm/linux/kernel/git/sforshee/wireless-regdb.git/plain
 FWCACHE="$SRC/firmware-cache"; mkdir -p "$FWCACHE"
-for f in ath10k/WCN3990/hw1.0/board-2.bin ath10k/WCN3990/hw1.0/firmware-5.bin qca/crbtfw21.tlv qca/crnv21.bin qcom/a630_sqe.fw regulatory.db regulatory.db.p7s; do
-  mkdir -p "$FWCACHE/$(dirname "$f")"
-  [ -f "$FWCACHE/$f" ] || curl -fsL "$FW/$f" -o "$FWCACHE/$f" || echo "WARN firmware $f download failed"
-  [ -f "$FWCACHE/$f" ] && copy_if_changed "$FWCACHE/$f" "$ROOT/lib/firmware/$f"
+fetch_fw() { # $1=url $2=cache-relpath
+  mkdir -p "$FWCACHE/$(dirname "$2")"
+  if [ ! -s "$FWCACHE/$2" ]; then
+    rm -f "$FWCACHE/$2"
+    curl -fsL "$1" -o "$FWCACHE/$2" || { echo "ERROR firmware download failed: $1" >&2; exit 1; }
+  fi
+  [ -s "$FWCACHE/$2" ] || { echo "ERROR firmware empty: $2" >&2; exit 1; }
+  mkdir -p "$ROOT/lib/firmware/$(dirname "$2")"
+  copy_if_changed "$FWCACHE/$2" "$ROOT/lib/firmware/$2"
+}
+for f in ath10k/WCN3990/hw1.0/board-2.bin ath10k/WCN3990/hw1.0/firmware-5.bin qca/crbtfw21.tlv qca/crnv21.bin qcom/a630_sqe.fw; do
+  fetch_fw "$FW/$f" "$f"
 done
-# rmtfs/tqftpserv/oscaro-lp-vendor: build if sources present, else warn (modem/Wi-Fi need them)
-if [ -f "$REPO/initramfs/oscaro-lp-vendor.c" ]; then
-  ${CROSS_COMPILE:-aarch64-linux-gnu-}gcc -O2 -static -o "$ROOT/usr/sbin/oscaro-lp-vendor" "$REPO/initramfs/oscaro-lp-vendor.c" 2>/dev/null || echo "WARN oscaro-lp-vendor build failed"
+fetch_fw "$REGDB/regulatory.db" regulatory.db
+fetch_fw "$REGDB/regulatory.db.p7s" regulatory.db.p7s
+ls -l "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/qcom/a630_sqe.fw"
+# Modem daemons rmtfs+tqftpserv (linux-msm) + oscaro-lp-vendor: build
+# static arm64 from source, cached in src/. Previously only copied from
+# PATH with a warn -> native build had none, modem never started in
+# initramfs and remoteproc autostart under systemd failed modem.mdt -2.
+# rmtfs libudev use is sysattr-only: patches/udev-stub reads /sys directly.
+CC64="${CROSS_COMPILE:-aarch64-linux-gnu-}gcc"
+[ "$(uname -m)" = "aarch64" ] && CC64="gcc"
+command -v "$CC64" >/dev/null || { echo "ERROR $CC64 not found (install gcc-aarch64-linux-gnu)" >&2; exit 1; }
+for r in qrtr rmtfs tqftpserv; do
+  [ -d "$SRC/$r/.git" ] || git clone --depth 1 "https://github.com/linux-msm/$r.git" "$SRC/$r"
+done
+if [ ! -x "$ROOT/usr/sbin/rmtfs" ] || [ "$SRC/rmtfs/rmtfs.c" -nt "$ROOT/usr/sbin/rmtfs" ]; then
+  "$CC64" -O2 -static -I"$SRC/qrtr/include" -I"$REPO/patches/udev-stub" \
+    -o "$ROOT/usr/sbin/rmtfs" \
+    "$SRC/rmtfs/qmi_rmtfs.c" "$SRC/rmtfs/rmtfs.c" "$SRC/rmtfs/rproc.c" \
+    "$SRC/rmtfs/sharedmem.c" "$SRC/rmtfs/storage.c" "$SRC/rmtfs/util.c" \
+    "$SRC/qrtr/lib/qrtr.c" "$SRC/qrtr/lib/qmi.c" "$SRC/qrtr/lib/logging.c" \
+    "$REPO/patches/udev-stub/udev-stub.c" -lpthread
 fi
-for b in rmtfs tqftpserv; do command -v $b >/dev/null && cp "$(command -v $b)" "$ROOT/usr/sbin/" || echo "WARN $b not found - build linux-msm/$b and copy to initramfs usr/sbin (modem/Wi-Fi)"; done
+if [ ! -x "$ROOT/usr/sbin/tqftpserv" ] || [ "$SRC/tqftpserv/tqftpserv.c" -nt "$ROOT/usr/sbin/tqftpserv" ]; then
+  "$CC64" -O2 -static -I"$SRC/qrtr/include" \
+    -o "$ROOT/usr/sbin/tqftpserv" \
+    "$SRC/tqftpserv/tqftpserv.c" "$SRC/tqftpserv/translate.c" \
+    "$SRC/qrtr/lib/qrtr.c" "$SRC/qrtr/lib/qmi.c" "$SRC/qrtr/lib/logging.c" \
+    -lpthread
+fi
+"$CC64" -O2 -static -o "$ROOT/usr/sbin/oscaro-lp-vendor" "$REPO/initramfs/oscaro-lp-vendor.c"
+for b in rmtfs tqftpserv oscaro-lp-vendor; do
+  file "$ROOT/usr/sbin/$b" | grep -q "ARM aarch64" || {
+    echo "ERROR $b is not arm64; refusing to package" >&2; exit 1; }
+done
+ls -l "$ROOT/usr/sbin/rmtfs" "$ROOT/usr/sbin/tqftpserv" "$ROOT/usr/sbin/oscaro-lp-vendor"
 printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"
 printf 'root:x:0:\n' > "$ROOT/etc/group"
 (cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \

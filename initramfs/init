@@ -304,6 +304,28 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       cp /lib/firmware/qcom/a615_zap.* /lib/firmware/qcom/a630_sqe.fw \
         /mnt/root/usr/lib/firmware/qcom/ 2>/dev/null
       ls -lh /mnt/root/usr/lib/firmware/qcom/a615_zap.mdt 2>&1
+      # Modem/WLAN fw into rootfs too: remoteproc autostart fires again
+      # under systemd where initramfs /lib/firmware is gone (native M5.14
+      # dmesg: modem.mdt load -2 at 30s). Copy split image + wifi/bt fw.
+      mkdir -p /mnt/root/usr/lib/firmware/qcom/sm6375/oscaro \
+        /mnt/root/usr/lib/firmware/ath10k/WCN3990/hw1.0 \
+        /mnt/root/usr/lib/firmware/qca 2>/dev/null
+      cp /lib/firmware/qcom/sm6375/oscaro/modem.* \
+         /lib/firmware/qcom/sm6375/oscaro/wlanmdsp.mbn \
+         /mnt/root/usr/lib/firmware/qcom/sm6375/oscaro/ 2>/dev/null
+      cp -r /lib/firmware/qcom/sm6375/oscaro/modem_pr \
+         /mnt/root/usr/lib/firmware/qcom/sm6375/oscaro/ 2>/dev/null
+      cp /lib/firmware/ath10k/WCN3990/hw1.0/* \
+         /mnt/root/usr/lib/firmware/ath10k/WCN3990/hw1.0/ 2>/dev/null
+      cp /lib/firmware/qca/* /mnt/root/usr/lib/firmware/qca/ 2>/dev/null
+      cp /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s \
+         /mnt/root/usr/lib/firmware/ 2>/dev/null
+      ls -lh /mnt/root/usr/lib/firmware/qcom/sm6375/oscaro/modem.mdt \
+             /mnt/root/usr/lib/firmware/regulatory.db 2>&1
+      # Glycin sandbox off for every session, not just phosh service
+      mkdir -p /mnt/root/etc/environment.d
+      printf 'GLYCIN_DISABLE_SANDBOX=i-know-the-risks\n' \
+        > /mnt/root/etc/environment.d/oscaro-glycin.conf
       # Fix 2770 traverse bug on the card itself (all overlay dirs)
       chmod 755 /mnt/root /mnt/root/etc /mnt/root/usr /mnt/root/usr/local \
         /mnt/root/usr/local/sbin /mnt/root/etc/systemd \
@@ -343,7 +365,9 @@ ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PHOC_DEBUG=all WLR_DEBUG=1 G_MESSAGES_DEBUG=all
-export GDK_PIXBUF_DISABLE_GLYCIN=1 # glycin bwrap svg loader exit1 crashes phosh
+# glycin bwrap svg loader exit1 crashes phosh. GDK_PIXBUF_DISABLE_GLYCIN
+# does not exist (M5.14 mistake); libglycin 4.0.5 honours this exact var.
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
 dbus-run-session -- /usr/bin/phoc -v -S -C /usr/share/phosh/phoc.ini -E /usr/local/sbin/oscaro-phosh-session
@@ -357,7 +381,7 @@ EOP
       cat > /mnt/root/usr/local/sbin/oscaro-phosh-session <<'EOS'
 #!/bin/sh
 exec >>/var/log/oscaro-phosh.log 2>&1
-export GDK_PIXBUF_DISABLE_GLYCIN=1
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
@@ -390,7 +414,7 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 PAMName=login
-Environment=GDK_PIXBUF_DISABLE_GLYCIN=1
+Environment=GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 Restart=always
 RestartSec=5
 EOP
