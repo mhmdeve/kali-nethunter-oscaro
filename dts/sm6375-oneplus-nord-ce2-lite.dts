@@ -572,6 +572,36 @@
  * GPU/GMU/dispcc stay disabled (M2.1 proven display path).
  */
 
+/ {
+	wcn3990_pmu: wcn3990-pmu {
+		compatible = "qcom,wcn3990-pmu";
+		swctrl-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		vddio-supply = <&pm6125_l9>;
+		vddxo-supply = <&pm6125_l16>;
+		vddrf-supply = <&pm6125_l2>;
+		vddch0-supply = <&pm6125_l23>;
+		vddch1-supply = <&pm6125_l21>;
+
+		regulators {
+			vreg_pmu_io: ldo0 {
+				regulator-name = "vreg_pmu_io";
+			};
+			vreg_pmu_xo: ldo1 {
+				regulator-name = "vreg_pmu_xo";
+			};
+			vreg_pmu_rf: ldo2 {
+				regulator-name = "vreg_pmu_rf";
+			};
+			vreg_pmu_ch0: ldo3 {
+				regulator-name = "vreg_pmu_ch0";
+			};
+			vreg_pmu_ch1: ldo4 {
+				regulator-name = "vreg_pmu_ch1";
+			};
+		};
+	};
+};
+
 &wifi {
 	vdd-0.8-cx-mx-supply = <&pmr735a_l2>;
 	vdd-1.8-xo-supply = <&pm6125_l16>;
@@ -581,19 +611,29 @@
 	status = "okay";
 };
 
+/* M3.4 BT fix (OnePlusOSS traced): downstream bt_wcn3990
+ * (blair.dtsi:3807-3822) has NO bt-reset-gpio; gpio69 is
+ * qcom,bt-sw-ctrl-gpio, an INPUT status line (btpower.c:930-932
+ * parse, btpower.c bt_configure_gpios reads it as input), not
+ * BT_EN. M3.1-M3.3 wrongly drove it as enable-gpios, which also
+ * made hci_qca skip the power sequencer (hci_qca.c:2451 legacy
+ * path). Correct mainline model: qcom,wcn3990-pmu pwrseq node
+ * (binding regulator/qcom,wcn3990-pmu.yaml swctrl-gpios) with
+ * downstream exact supplies io=L9A xtal=L16A core=L2A pa=L23A
+ * ch1=L21A (blair.dtsi:3810-3820 configs), BT node supplies =
+ * PMU LDO outputs, no enable-gpios. UART = hsuart0
+ * qupv3_se1_4uart (blair.dtsi:51,3412-3414) = mainline uart1
+ * gpio61-64 qup01. Wi-Fi supplies unchanged (proven wlan0). */
 &uart1 {
 	status = "okay";
 
 	bluetooth {
 		compatible = "qcom,wcn3990-bt";
-		/* downstream blair.dtsi bt_wcn3990: bt-sw-ctrl-gpio tlmm69,
-		 * io=L9A xtal=L16A core/RFA=L2A pa/CH0=L23A (+CH1=L21A icnss) */
-		enable-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
-		vddio-supply = <&pm6125_l9>;
-		vddxo-supply = <&pm6125_l16>;
-		vddrf-supply = <&pm6125_l2>;
-		vddch0-supply = <&pm6125_l23>;
-		vddch1-supply = <&pm6125_l21>;
+		vddio-supply = <&vreg_pmu_io>;
+		vddxo-supply = <&vreg_pmu_xo>;
+		vddrf-supply = <&vreg_pmu_rf>;
+		vddch0-supply = <&vreg_pmu_ch0>;
+		vddch1-supply = <&vreg_pmu_ch1>;
 		firmware-name = "crnv21.bin";
 		max-speed = <3200000>;
 	};

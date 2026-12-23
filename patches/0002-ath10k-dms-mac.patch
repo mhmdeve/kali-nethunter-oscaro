@@ -1,0 +1,23 @@
+--- a/drivers/net/wireless/ath/ath10k/qmi.h
++++ b/drivers/net/wireless/ath/ath10k/qmi.h
+@@ struct ath10k_qmi @@
+ 	struct qmi_handle qmi_hdl;
++	/* DMS (modem NV MAC), downstream icnss2 qmi_dms equivalent */
++	struct qmi_handle dms_hdl;
++	struct sockaddr_qrtr dms_sq;
++	bool dms_connected;
++	bool mac_valid;
+--- a/drivers/net/wireless/ath/ath10k/qmi.c
++++ b/drivers/net/wireless/ath/ath10k/qmi.c
+@@
++/* DMS MAC: downstream OnePlusOSS icnss2/qmi.c:736-795,916-917
++ * (DMS service 0x02 v1, GET_MAC 0x005C device WLAN) +
++ * icnss2/main.c:573-608 setup_dms_mac -> WLFW mac req.
++ * Full implementation in tree; non-fatal, MAC never logged. */
++static void ath10k_qmi_setup_dms_mac(struct ath10k_qmi *qmi);
+@@ ath10k_qmi_event_server_arrive @@
+ 	ret = ath10k_qmi_ind_register_send_sync_msg(qmi);
++	ath10k_qmi_setup_dms_mac(qmi);
+@@ ath10k_qmi_init @@
++	qmi_handle_init(&qmi->dms_hdl, 256, &ath10k_qmi_dms_ops, NULL);
++	qmi_add_lookup(&qmi->dms_hdl, 0x02, 0x01, 0);

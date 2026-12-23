@@ -74,3 +74,17 @@ regdomain 0x406c, country alpha2 00. Bluetooth still no hci0
 (/sys/class/bluetooth empty). Display logs visible fb0
 1080x2412 blank=0, backlight empty. Battery 4% at test.
 Scan/connect, monitor/injection, charging unproven.
+M3.4 built, test pending: iw 6.9 + libnl static in initramfs,
+init auto wlan0 up + iw scan dump; ath10k DMS MAC patch
+(patches/0002-ath10k-dms-mac.patch, downstream icnss2 DMS QMI
+modem-NV MAC, non-fatal, MAC never logged/committed); bdwlan.*
+copied read-only from phone modem partition at boot (count only
+logged, never committed); BT qcom,wcn3990-pmu pwrseq
+swctrl-gpios=69 (gpio69 is bt-sw-ctrl input downstream, not
+enable), exact supplies, no enable-gpios. sha256 (test package,
+not committed):
+e33d2806fc0ac9de157f1517b7f0f9a47fe4d89a4c855cf49f29b1a085ae7c78  boot-oscaro-m3.4-7.2-oscaro-m3.4.img
+f81f1391a07c805bace67d479f83bea0ad0f48701b70fe102bec0e736b9cfb19  vendor_boot-oscaro-m3.4-7.2-oscaro-m3.4.img
+6ee79d75cbd893bee94f0710e3660f000b8e7502ac2b1cde79e86e2f1935d50a  Image-7.2-oscaro-m3.4
+76bafc40e5de7be27328d85143fb3d7f53ee499d271fb1988a1c44f02463ed7b  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.4.dtb
+40548fa76b11fe001b54a2386cc13547ee0280f31dfbcd92726d5ada0427c6c3  initramfs-7.2-oscaro-m3.4.cpio.gz

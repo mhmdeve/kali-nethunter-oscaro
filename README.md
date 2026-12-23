@@ -121,6 +121,20 @@ Work in progress. Milestones:
   **4%** during test (charge first). Unproven: Wi-Fi scan/
   connect, monitor/injection, BT hci0, display persistence,
   charging. See `docs/README-TEST-M3.3.md`.
+  M3.4 (built, test pending): downstream-traced from OnePlusOSS
+  exact branch, no experimenting — `iw` 6.9 + libnl static in
+  initramfs, init auto `wlan0` up + `iw` scan dump (M3.3 scan
+  was empty only because iwlist applet was absent); ath10k DMS
+  MAC client (`patches/0002-ath10k-dms-mac.patch`, downstream
+  icnss2 DMS QMI modem-NV MAC, non-fatal, MAC never
+  logged/committed) + `bdwlan.*` copied read-only from the
+  phone's modem partition at boot (count only, never
+  committed); Bluetooth `qcom,wcn3990-pmu` pwrseq
+  `swctrl-gpios=69` (gpio69 is downstream bt-sw-ctrl input, not
+  enable — M3.1-M3.3 drove it wrong), exact supplies, no
+  enable-gpios. Unproven: DMS MAC, BT hci0, scan results,
+  monitor/injection, charging, display persistence. No stock
+  blobs/cal/MAC in repo. See `docs/README-TEST-M3.4.md`.
 - **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner
