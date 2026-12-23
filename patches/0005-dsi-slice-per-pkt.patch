@@ -1,0 +1,18 @@
+Oscar o M5.5: DSC slice-per-pkt=2 (description note, not a full diff)
+
+Device M5.4: panel image visible but squeezed into narrow left strip.
+Trace (OnePlusOSS first):
+- Panel dtsi timing@0: 1080x2412@120, slice 540x12, slice-per-pkt=2,
+  8bpc/8bpp, block prediction (ili7807s panel file, DSC block;
+  TD4377 alternate identical slice-per-pkt=2).
+- PPS payload decoded: pic 1080x2412, slice 540x12, chunk 540 --
+  panel driver DSC config already exact. Mode clock 399816kHz,
+  DSC-adjusted pclk gives bitclk 1.107Gbps = downstream dyn-clk
+  1107046080. Topology 1 LM/1 DSC/1 INTF matches catalog.
+- Mainline msm dsi_host hard-coded slice_per_pkt=1 (TODO in code):
+  bytes_per_pkt=540, pkt_per_line=2. Panel expects both slices in
+  one 1080-byte packet, 1 pkt/line.
+Fix: mipi_dsi_device.slice_per_pkt, panel sets 2, msm host copies
+at attach (default 1, validated divides slice_count),
+bytes_per_pkt=chunk*slice_per_pkt, pkt_per_line=slice_count/
+slice_per_pkt, cmd-mode WC likewise.

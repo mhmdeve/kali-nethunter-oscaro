@@ -436,9 +436,20 @@ static int ili7807s_panel_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(pinfo);
 
 	pinfo->dsi = dsi;
+	/*
+	 * Oscar o M5.4: prepare() sends DCS over the link, so the DSI
+	 * host bridge must pre_enable (host power_on) first. Default
+	 * bridge chain pre_enable order is last-to-first (panel before
+	 * DSI host), which made every DCS write fail -EINVAL
+	 * (!power_on in dsi_host_transfer). Same flag as
+	 * panel-novatek-nt36672e.c:562.
+	 */
+	pinfo->base.prepare_prev_first = true;
 	pinfo->dsc = ili7807s_dsc;
 	dsi->dsc = &pinfo->dsc;
 	dsi->lanes = 4;
+	/* qcom,mdss-dsc-slice-per-pkt = <2> (panel dtsi) */
+	dsi->slice_per_pkt = 2;
 	dsi->format = MIPI_DSI_FMT_RGB888;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS;

@@ -9,6 +9,12 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 ## Status
 
+- **M5.5 (built 2026-12-23, test pending):** M5.4 display visible on
+  real panel but squeezed into narrow left strip. Root cause:
+  OnePlusOSS panel `qcom,mdss-dsc-slice-per-pkt=<2>` vs mainline msm
+  DSI hard-coded slice_per_pkt=1. M5.5 implements slice_per_pkt
+  (1080-byte packet, 1 pkt/line). See `docs/README-TEST-M5.5.md`.
+
 Work in progress. Milestones:
 
 - **M1 (BOOTED, device-proven 2026-12-23):** mainline 7.2 kernel +

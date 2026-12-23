@@ -222,3 +222,16 @@ sha256 (test package, not committed):
 1740301eea8a6a612d7dad1cee3bc8122ab458e5169f3559ef2d0291e82c98a7  boot-oscaro-m5.4-7.2-oscaro-m5.4.img
 f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.4-7.2-oscaro-m5.4.img
 edb0c04b5d1c843e713891f08da7902e1c6a552dc98b6bf25f5f9b08eb8e5a77  initramfs-7.2-oscaro-m5.4.cpio.gz
+
+M5.4 device-tested 2026-12-23: DISPLAY VISIBLE on
+real panel (Kali banner/alive lines), but fbcon
+squeezed into narrow left strip. Phosh HUP (TTYVHangup),
+watchdog petter busy loop; fix-gui script delivered.
+M5.5 built, test pending: DSC slice-per-pkt=2
+(OnePlusOSS panel dtsi; mainline hard-coded 1,
+540B pkt x2/line -> 1080B pkt x1/line). Kernel
+7.2.0-oscaro-m5.5 clang23 0 warnings, header-v3 OK.
+No Kali rootfs/firmware/binaries in repo or zip.
+sha256 (test package, not committed):
+73f66b314207aad1305497d35b619a973cdf1de8839a06d009773704a77c9387  boot-oscaro-m5.5-7.2-oscaro-m5.5.img
+f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.5-7.2-oscaro-m5.5.img
