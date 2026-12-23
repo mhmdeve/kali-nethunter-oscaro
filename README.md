@@ -11,26 +11,38 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 Work in progress. Milestones:
 
-- **M1 (in bring-up, boot not yet proven):** mainline 7.2 kernel + oscaro
-  board DTS + minimal initramfs with USB gadget console, packaged as
-  header-v3 boot/vendor_boot images, tested on the inactive A/B slot so
-  Android stays untouched on the other slot.
+- **M1 (BOOTED, device-proven 2026-12-23):** mainline 7.2 kernel +
+  oscaro board DTS + minimal initramfs with USB gadget console,
+  packaged as header-v3 boot/vendor_boot images, tested on the
+  inactive A/B slot so Android stays untouched on the other slot.
   - M1.1: ABL accepts images after adding DTB selection IDs
     (`qcom,msm-id` 507, `qcom,board-id` 0x1000B); bootlooped.
   - M1.3 tested on device: USB gadget never enumerated; pstore after
     rollback contained only `devinfo-ramoops-0` (bootloader), no kernel
     console/dmesg/pmsg — kernel dies very early or never starts.
-  - M1.4 built (device test pending): forensic diff against stock
+  - M1.4 **BOOTED on device**: forensic diff against stock
     14.0.0.3000 DTB fixed PMK8350 SID (0 → 6, stock/pdx225), added the
     missing watchdog node (`qcom,wdt@f410000`; upstream sm6375.dtsi has
     none, so the bootloader watchdog was never petted), stock-exact
     ramoops split incl. devinfo-size, cmdline in both boot images +
     chosen/bootargs, earlycon UART corrected to 0x04c8c000,
-    reserved-memory aligned to stock, neutral dtbo image, and triple
-    logging (simplefb screen console, pstore/ramoops, USB gadget).
-    0 build warnings, header parse-back and checksums verified locally.
+    reserved-memory aligned to stock, and triple logging (simplefb
+    screen console, pstore/ramoops, USB gadget). Proven variant:
+    `dtbo_a` **erased** + vbmeta-disabled on `vbmeta_a` (the neutral
+    dtbo image made ABL go straight to fastboot — never flash it).
+    Result: BusyBox shell over USB gadget, ping/telnet 172.16.42.1
+    working, simplefb console with 8 Tux logos visible, then console
+    blanked (backlight stayed on). dmesg captured (2729 lines).
     See `docs/README-TEST-M1.4.md`.
-- **M2:** display, touch, GPU acceleration.
+- **M2 (flashed, device results 2026-12-23):** UFS+PHY, SD, BQ27541
+  battery gauge, GPU/GMU nodes, dispcc, touch/charger nodes,
+  `consoleblank=0`. Results: SD card works (`mmcblk0` 7.38 GiB),
+  battery gauge works (`bq27541-0`, read 12% / 3.75 V — Linux does
+  not control charging yet), GPU probe returned 0, simpledrm fb0
+  registered; UFS controller enable failed (-EIO, PHY fallback
+  config + missing supply warnings); screen white → black with LCD
+  on (console not persistent). M2.1 (white-screen bisect + UFS
+  supplies/PHY) in progress. See `docs/README-TEST-M2.md`.
 - **M3:** Wi-Fi/Bluetooth, battery, safe charging.
 - **M4:** Kali rootfs, Phosh, NetHunter tools, injection testing.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
