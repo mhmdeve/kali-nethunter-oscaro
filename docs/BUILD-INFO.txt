@@ -1,15 +1,27 @@
-M2.1 (built 2026-12-23, device test pending)
-kernel: mainline 7.2.0-oscaro-m2.1 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
-config: config/oscaro-m2.1.config (full final .config)
+M3 (built 2026-12-23, device test pending)
+kernel: mainline 7.2.0-oscaro-m3 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
+config: config/oscaro-m3.config (full final .config)
 compiler: clang 23 LLVM=1, warnings: 0
-dts: dts/sm6375-oneplus-nord-ce2-lite.dts (M2.1: GPU/GMU/dispcc disabled + DRM_MSM off white-screen bisect; UFS PHY sc7280 qmp-v4 cfg, exact stock supplies, opp table; SD/BQ27541 kept)
-boot/vendor_boot header v3 parse-back OK; flash variant: dtbo_a ERASED + vbmeta-disabled on vbmeta_a (neutral/stock dtbo on _a breaks ABL boot)
+dts: dts/sm6375-oneplus-nord-ce2-lite.dts (M3: M2.1 proven path kept - GPU/GMU/dispcc off,
+UFS sc7280 qmp-v4 PHY, SD, BQ27541; + WCN3990 ath10k_snoc Wi-Fi and hci_qca Bluetooth
+nodes, firmware NOT included - see docs/FIRMWARE-M3.md)
+display: cmdline clk_ignore_unused pd_ignore_unused fbcon=map:0 consoleblank=0;
+init unblanks fb0, max backlight, runtime-PM autosuspend off, banner redraw to tty0/15s
+rootfs: Kali on SD first (userdata untouched), init switch_root to mmcblk0p1 only with
+ext4 + /etc/oscaro-rootfs marker + /sbin/init; scripts/write-kali-sd-rootfs.sh
+boot/vendor_boot header v3 parse-back OK; flash variant: dtbo_a ERASED + vbmeta-disabled
+on vbmeta_a (neutral/stock dtbo on _a breaks ABL boot)
 sha256 (test package images, not committed):
-aa901ca79638cf3193c2bac59678409374a1a938979671e4bc6d7a9041e8f937  boot-oscaro-m2.1-7.2-oscaro-m2.1.img
-3ba5d367da83239e9768e7c14af1442fc42cd25a401b0f87695b0f6173d20bca  vendor_boot-oscaro-m2.1-7.2-oscaro-m2.1.img
-a46f251b898a63e6d82aae3bfd9cc0a73254ae191987e8bc0af9e02a9afa6716  Image-7.2-oscaro-m2.1
-513c80dc426aa833233fef07f50579f4fcffb5b0c3350d2d8facb2c59cd984f2  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m2.1.dtb
-5b2c6e65a98c7c35473933a52ee99ec34c09f38f230948ea0836f9de9147f135  initramfs-7.2-oscaro-m2.1.cpio.gz
+5a66cf6c6fa2a30e1815bd5cb7ba19cd09f3d0537ef2dd7a9d2f0e7cfcc1b2c9  boot-oscaro-m3-7.2-oscaro-m3.img
+593e3ce002cb11433dd02fa1838345728d7e2a69d8df50e921cf19fb45f723cd  vendor_boot-oscaro-m3-7.2-oscaro-m3.img
+d854152ad5cb30e45793bcda5b034a517af6caf83ac3fa8464cf7fafb73848f7  Image-7.2-oscaro-m3
+7280abecb73c9bac21d2504ee4c210cd3a68d034c104974fc9b7cabac18f23e9  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.dtb
+ed5c728a9fef66fd0873ac683058c82606fc3cecb3824bb6da2bbcefda975191  initramfs-7.2-oscaro-m3.cpio.gz
 device results: M1.4 BOOTED (ping/telnet 172.16.42.1, Tux console then blanked, dmesg 2729 lines);
 M2: SD mmcblk0 7.38GiB works, bq27541-0 battery 12%/3.75V, GPU probe 0, simpledrm fb0;
-UFS enable -EIO failed; screen white -> black, LCD on. M2.1 built, test pending (UFS link + white-screen cause unproven).
+UFS enable -EIO failed; screen white -> black, LCD on.
+M2.1 device-tested 2026-12-23: UFS PROVEN - Samsung KM2L9001CM-B518 125GB, sda-sdf all
+LUNs/partitions, probe returned 0; SD + battery kept; screen boot logs/Tux then text
+goes away (dark, backlight on, consoleblank=0 confirmed).
+M3 built, test pending (display persistence, Wi-Fi/BT firmware load, SD switch_root,
+monitor/injection, charging control all unproven).

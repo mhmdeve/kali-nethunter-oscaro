@@ -49,7 +49,7 @@
 	chassis-type = "handset";
 
 	chosen {
-		bootargs = "console=tty0 consoleblank=0 console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M initcall_debug";
+		bootargs = "console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M initcall_debug";
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
@@ -547,5 +547,45 @@
 		#reset-cells = <1>;
 		#power-domain-cells = <1>;
 		status = "disabled"; /* M2.1 white-screen bisect: GPU/GMU/dispcc off, firmware absent anyway */
+	};
+};
+
+/* ================= M3 (2026-12-23, M2.1 UFS+screen proven) =================
+ * Wi-Fi WCN3990: upstream sm6375 wifi@c800000 (ath10k_snoc) supplies
+ * exact from downstream blair.dtsi icnss + pdx225 (same wiring):
+ * vdd-0.8-cx-mx=pmr735a_l2 (L2E), vdd-1.8-xo=pm6125_l16 (L16A),
+ * vdd-1.3-rfa=pm6125_l2 (L2A), vdd-3.3-ch0=pm6125_l23 (L23A),
+ * vdd-3.3-ch1=pm6125_l21 (L21A). Firmware NOT in initramfs yet:
+ * ath10k/WCN3990/hw1.0/{firmware-5.bin,board-2.bin} + regulatory.db
+ * (linux-firmware, see docs/FIRMWARE-M3.md). Without firmware the
+ * driver probes and fails firmware load - expected, non-fatal.
+ * Bluetooth WCN3990: stock hsuart0 = qupv3_se1_4uart@4a84000,
+ * pins gpio61-64 qup01 = mainline uart1 pinctrl exactly.
+ * Supplies from downstream bt_wcn3990: io=L9A, xtal=L16A,
+ * core/RFA=L2A, pa/CH0=L23A. bt-sw-ctrl gpio69 has no mainline
+ * binding use; hci_qca enable-gpios is optional, omitted.
+ * BT firmware qca/crbtfw*.tlv + crnv*.bin (linux-firmware).
+ * GPU/GMU/dispcc stay disabled (M2.1 proven display path).
+ */
+
+&wifi {
+	vdd-0.8-cx-mx-supply = <&pmr735a_l2>;
+	vdd-1.8-xo-supply = <&pm6125_l16>;
+	vdd-1.3-rfa-supply = <&pm6125_l2>;
+	vdd-3.3-ch0-supply = <&pm6125_l23>;
+	vdd-3.3-ch1-supply = <&pm6125_l21>;
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+		vddio-supply = <&pm6125_l9>;
+		vddxo-supply = <&pm6125_l16>;
+		vddrf-supply = <&pm6125_l2>;
+		vddch0-supply = <&pm6125_l23>;
+		max-speed = <3200000>;
 	};
 };

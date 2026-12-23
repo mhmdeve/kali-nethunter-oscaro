@@ -41,13 +41,29 @@ Work in progress. Milestones:
   not control charging yet), GPU probe returned 0, simpledrm fb0
   registered; UFS controller enable failed (-EIO, PHY fallback
   config + missing supply warnings); screen white → black with LCD
-  on (console not persistent). M2.1 **built** (white-screen bisect: GPU/GMU/dispcc
+  on (console not persistent). M2.1 (white-screen bisect: GPU/GMU/dispcc
   nodes disabled + DRM_MSM off, restore M1.4 simplefb +
   consoleblank=0; UFS PHY sc7280 qmp-v4 cfg matching stock yupik
-  v4, exact stock vcc/vccq2 voltage+current, opp table) — device
-  test pending. See `docs/README-TEST-M2.1.md`.
-- **M3:** Wi-Fi/Bluetooth, battery, safe charging.
-- **M4:** Kali rootfs, Phosh, NetHunter tools, injection testing.
+  v4, exact stock vcc/vccq2 voltage+current, opp table)
+  **device-tested 2026-12-23: UFS PROVEN** — Samsung
+  KM2L9001CM-B518 125 GB, all LUNs/partitions `sda`–`sdf` visible,
+  SD `mmcblk0` and `bq27541-0` kept; screen boot logs/Tux visible
+  then text goes away (dark, backlight on, tty0 echo invisible,
+  `consoleblank=0` confirmed) = scanout/clock gating after splash.
+  See `docs/README-TEST-M2.1.md`.
+- **M3 (built, device test pending):** display persistence attempt
+  (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
+  fb0, max backlight, runtime-PM autosuspend off, redraws banner
+  to tty0 every 15 s; GPU/GMU/dispcc stay off), Wi-Fi WCN3990
+  `ath10k_snoc` + Bluetooth `hci_qca` nodes/drivers built-in
+  (**firmware not included** — see `docs/FIRMWARE-M3.md`; without
+  it probe fails firmware-load and boot continues, expected),
+  Kali rootfs on SD first (userdata untouched; init switch_roots
+  to `mmcblk0p1` only with ext4 + marker + `/sbin/init`;
+  `scripts/write-kali-sd-rootfs.sh` writes the card on a PC).
+  Charging control still none — charge in Android.
+  See `docs/README-TEST-M3.md`.
+- **M4:** Kali rootfs polish, Phosh, NetHunter tools, injection testing.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See
@@ -58,9 +74,11 @@ Nothing here is device-proven until a test result says so. See
 
 - `dts/` — oscaro board device tree for mainline SM6375
 - `config/` — kernel config fragment for the M1 build
-- `initramfs/` — M1 init (USB gadget network + serial console)
+- `initramfs/` — current init (USB gadget network + serial console,
+  SD-rootfs switch_root)
 - `scripts/` — `setup-and-build.sh` (tools + full native build),
-  initramfs and boot-image packaging
+  initramfs and boot-image packaging, `write-kali-sd-rootfs.sh`
+  (run via `bash scripts/write-kali-sd-rootfs.sh`)
 - `docs/` — porting notes and test guide
 
 The full mainline kernel tree is not vendored here; this repo tracks the

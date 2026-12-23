@@ -10,18 +10,18 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
-echo "OSCARO M2.1 init reached" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M3 init reached" > /dev/pmsg0 2>/dev/null
 dmesg > /dev/pmsg0 2>/dev/null
-echo "OSCARO M2.1 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M3 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
 # Pet hardware watchdog so a healthy init is not reset
 if [ -e /dev/watchdog ]; then
   ( while true; do echo V > /dev/watchdog 2>/dev/null; sleep 5; done ) &
-  echo "OSCARO M2.1 watchdog petting started"
+  echo "OSCARO M3 watchdog petting started"
 fi
 
 echo ""
 echo "=================================================="
-echo "OSCARO M2.1 INITRAMFS BOOTED"
+echo "OSCARO M3 INITRAMFS BOOTED"
 echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
 echo "=================================================="
 uname -a
@@ -29,6 +29,44 @@ cat /proc/cmdline
 echo "--- OSCARO M1 dmesg start ---"
 dmesg | tail -n 200
 echo "--- OSCARO M1 dmesg end ---"
+
+# --- M3: Kali rootfs on SD card (safe route, userdata untouched) ---
+# Opt-in only: scripts/write-kali-sd-rootfs.sh creates ext4 label
+# OSCARO_ROOT on mmcblk0p1 with /etc/oscaro-rootfs marker + init.
+# Bypass with cmdline oscaro.nosdroot (recovery to this shell).
+# Wait for SD/UFS enumeration, then try switch_root.
+if ! grep -q 'oscaro.nosdroot' /proc/cmdline; then
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    [ -e /dev/mmcblk0p1 ] && break
+    sleep 1
+  done
+  if [ -e /dev/mmcblk0p1 ]; then
+    mkdir -p /mnt/root
+    if mount -t ext4 -o ro /dev/mmcblk0p1 /mnt/root 2>/dev/null; then
+      if [ -f /mnt/root/etc/oscaro-rootfs ] && \
+         { [ -x /mnt/root/sbin/init ] || [ -x /mnt/root/lib/systemd/systemd ]; }; then
+        echo "OSCARO M3 SD rootfs found, switch_root (watchdog: rootfs systemd RuntimeWatchdogSec)"
+        echo "OSCARO M3 switch_root to SD" > /dev/pmsg0 2>/dev/null
+        mount -o remount,rw /mnt/root
+        # move virtual filesystems so systemd finds them populated
+        mount --move /proc /mnt/root/proc 2>/dev/null
+        mount --move /sys /mnt/root/sys 2>/dev/null
+        mount --move /dev /mnt/root/dev 2>/dev/null
+        exec switch_root /mnt/root /sbin/init
+        echo "OSCARO M3 ERROR: switch_root failed, staying in initramfs"
+      else
+        echo "OSCARO M3 SD present but no oscaro rootfs marker/init, staying in initramfs"
+        umount /mnt/root
+      fi
+    else
+      echo "OSCARO M3 SD mmcblk0p1 not ext4-mountable ro, staying in initramfs"
+    fi
+  else
+    echo "OSCARO M3 no SD card (mmcblk0p1 absent), initramfs shell"
+  fi
+else
+  echo "OSCARO M3 oscaro.nosdroot set, skipping SD rootfs"
+fi
 
 # USB gadget via configfs: RNDIS (Windows/Linux) + ECM fallback is mutually
 # exclusive in one config on some hosts; use RNDIS + ACM serial.
@@ -94,14 +132,43 @@ touch /var/lib/misc/udhcpd.leases
 udhcpd /etc/udhcpd.conf 2>/dev/null && echo "OSCARO M1 udhcpd started"
 
 
-echo "=== OSCARO M2.1 feature dump ==="
+echo "=== OSCARO M3 feature dump ==="
 cat /proc/partitions
 ls /sys/class/power_supply/ 2>/dev/null; cat /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/voltage_now 2>/dev/null
 for d in /sys/class/power_supply/*; do [ -e "$d/uevent" ] && echo "-- $d" && cat "$d/uevent"; done
 ls /dev/fb* /dev/dri/* /dev/input/* 2>/dev/null
 ls /sys/bus/i2c/devices/ /sys/bus/spi/devices/ 2>/dev/null
+echo "-- M3 wifi/bt (firmware in /lib/firmware or SD rootfs; absent = probe fail expected)"
+ls /lib/firmware/ath10k/WCN3990/hw1.0/ /lib/firmware/qca/ /lib/firmware/regulatory.db 2>&1
+ls /sys/class/net/ /sys/class/bluetooth/ /sys/class/rfkill/ 2>/dev/null
+ip link 2>/dev/null || ifconfig -a
+dmesg | grep -iE "ath10k|wcn3990|hci|bluetooth|qca|firmware" | tail -40
 dmesg | grep -iE "ufshc|ufs|mmc|sdhci|bq27|adreno|msm|gpu|ilitek|touch" | tail -40
-echo "=== OSCARO M2.1 dump end ==="
+echo "=== OSCARO M3 dump end ==="
+
+# --- M3 display persistence: fbcon blanking / simpledrm clear fix ---
+# M1.4/M2.1: console text visible then gone, backlight on, dark screen.
+# Unblank fb0, disable VT blanking, redraw banner periodically to tty0.
+printf '\033[9;0]\033[?25h' > /dev/tty0 2>/dev/null
+echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+for b in /sys/class/backlight/*; do
+  [ -e "$b/max_brightness" ] && cat "$b/max_brightness" > "$b/brightness" 2>/dev/null
+  [ -e "$b/bl_power" ] && echo 0 > "$b/bl_power" 2>/dev/null
+done
+ls /sys/class/backlight/ /sys/class/graphics/fb0/ 2>/dev/null
+cat /sys/class/graphics/fb0/blank /sys/class/graphics/fb0/bits_per_pixel /sys/class/graphics/fb0/virtual_size 2>/dev/null
+# Keep display power: no runtime-PM autosuspend anywhere (panel/DSI idle test)
+for f in /sys/devices/platform/*/power/control /sys/class/graphics/fb0/device/power/control; do
+  [ -e "$f" ] && echo on > "$f" 2>/dev/null
+done
+echo -1 > /sys/module/kernel/parameters/consoleblank 2>/dev/null || true
+( while true; do
+    echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+    printf '\033[9;0]' > /dev/tty0 2>/dev/null
+    echo "OSCARO M3 alive $(cat /proc/uptime 2>/dev/null) batt=$(cat /sys/class/power_supply/bq27541-0/capacity 2>/dev/null)% telnet 172.16.42.1" > /dev/tty0 2>/dev/null
+    sleep 15
+  done ) &
+echo "OSCARO M3 display unblank loop started"
 
 # Telnet shell (no password, M1 test only, USB link only)
 telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M1 telnetd started (telnet 172.16.42.1)"
