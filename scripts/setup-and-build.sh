@@ -229,7 +229,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.15.md" "$REPO/scripts/flash.sh" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.15.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" boot \

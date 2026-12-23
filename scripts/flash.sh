@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Flash oscaro M5.14 (Kali NetHunter Pro) to slot A. Slot B untouched.
+# Flash oscaro (Kali NetHunter Pro) to slot A. Slot B untouched.
+# Picks the NEWEST boot/vendor_boot in out/ (version-sorted).
 # Usage:
 #   bash flash.sh                # boot only (userdata untouched)
 #   bash flash.sh --userdata     # ALSO flash userdata (ERASES userdata,
@@ -11,13 +12,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 # Locate images: current dir, parent (scripts/ in repo), or out/
 for d in . .. out ../out; do
-  if ls "$d"/boot-oscaro-m5.14-*.img >/dev/null 2>&1; then cd "$d"; break; fi
+  if ls "$d"/boot-oscaro-*.img >/dev/null 2>&1; then cd "$d"; break; fi
 done
-BOOT=$(ls boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
-VENDOR=$(ls vendor_boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
-USERDATA_IMG=$(ls userdata-kali-m5.14-full.img 2>/dev/null | head -1 || true)
+# M5.16: was hardcoded boot-oscaro-m5.14-* -> with reused out/ it
+# reflashed the STALE M5.14 images after an M5.15 build ("still pink",
+# touch/power unchanged). Always take the newest version present.
+BOOT=$(ls boot-oscaro-*.img 2>/dev/null | sort -V | tail -1 || true)
+VER=$(echo "$BOOT" | sed -n 's/^boot-oscaro-\(m[0-9.]*\)-.*/\1/p')
+VENDOR=$(ls vendor_boot-oscaro-"$VER"-*.img 2>/dev/null | sort -V | tail -1 || true)
+USERDATA_IMG=$(ls userdata-kali-*-full.img 2>/dev/null | sort -V | tail -1 || true)
 [ -n "$BOOT" ] && [ -n "$VENDOR" ] || {
-  echo "ERROR: boot/vendor_boot images not found in $(pwd) (ls boot-oscaro-m5.14-*.img vendor_boot-oscaro-m5.14-*.img)"; exit 1; }
+  echo "ERROR: boot/vendor_boot images not found in $(pwd) (ls boot-oscaro-*.img vendor_boot-oscaro-*.img)"; exit 1; }
+echo "== Images: $BOOT / $VENDOR"
 # Native build has no vbmeta in repo: generate disabled AVB image (flags=3, same as avbtool --flags 3)
 if [ ! -f vbmeta-disabled.img ]; then
   python3 -c "import struct; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open('vbmeta-disabled.img','wb').write(b)"
@@ -38,7 +44,7 @@ echo "== Checksums"
 if ls sha256sums*.txt >/dev/null 2>&1; then
   for s in sha256sums*.txt; do
     # only verify files present in this folder
-    grep -E "  ($BOOT|$VENDOR|userdata-kali-m5.14-full.img|kali-oscaro-m5.14-full-rootfs.tar.gz)$" "$s" \
+    grep -E "  ($BOOT|$VENDOR|userdata-kali-[^ ]*-full.img|kali-oscaro-[^ ]*-full-rootfs.tar.gz)$" "$s" \
       | sha256sum -c - || { echo "ERROR: checksum mismatch ($s)"; exit 1; }
   done
 else echo "no sha256sums file, skipping"; fi
