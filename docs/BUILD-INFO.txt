@@ -237,3 +237,8 @@ sha256 (test package, not committed):
 f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.5-7.2-oscaro-m5.5.img
 
 M5.6: single DSC slice 1080 (half-width fix attempt), watchdog single-owner handoff to systemd, pstore rootfs logs. Zip sha256 dabe29b320965be7ba0150b0e8f61aebeb6ebf511fdbf75ec1083bcf9842fa5d. M5.5 device: half-width text, initramfs fallback, watchdog busy spam, batt9.
+
+M5.7: init-only on M5.6 kernel. e2fsck/tune2fs embedded,
+journal created on-device, no noload, data=ordered,barrier=1,
+commit=5, sync+ro on systemd exit. Builder root/fakeroot +
+metadata_csum asserted + fsck gate. No Kali tar in zip.

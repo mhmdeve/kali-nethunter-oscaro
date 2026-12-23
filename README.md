@@ -9,6 +9,13 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 ## Status
 
+- **M5.7 (built 2026-12-23, test pending):** ext4 userdata
+  corruption prevention. Cause: no-journal image (fastboot sparse
+  don't-care) + noload mount + unclean resets tore metadata.
+  Init now e2fsck + creates journal on-device + ordered/barrier
+  mount; builder enforces root/fakeroot ownership. M5.6 device:
+  full-width display, Kali graphical target, ext4 corruption.
+  See `docs/README-TEST-M5.7.md`.
 - **M5.5 (built 2026-12-23, test pending):** M5.4 display visible on
   real panel but squeezed into narrow left strip. Root cause:
   OnePlusOSS panel `qcom,mdss-dsc-slice-per-pkt=<2>` vs mainline msm
