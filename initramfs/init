@@ -10,18 +10,18 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
-echo "OSCARO M4.2 init reached" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M4.3 init reached" > /dev/pmsg0 2>/dev/null
 dmesg > /dev/pmsg0 2>/dev/null
-echo "OSCARO M4.2 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M4.3 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
 # Pet hardware watchdog so a healthy init is not reset
 if [ -e /dev/watchdog ]; then
   ( while true; do echo V > /dev/watchdog 2>/dev/null; sleep 5; done ) &
-  echo "OSCARO M4.2 watchdog petting started"
+  echo "OSCARO M4.3 watchdog petting started"
 fi
 
 echo ""
 echo "=================================================="
-echo "OSCARO M4.2 INITRAMFS BOOTED"
+echo "OSCARO M4.3 INITRAMFS BOOTED"
 echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
 echo "=================================================="
 uname -a
@@ -144,13 +144,13 @@ cat $LOG
 # modemst/fsg), -P raw partitions via by-partlabel, -s syncs/starts mss.
 if [ -f /lib/firmware/qcom/sm6375/oscaro/modem.mdt ]; then
   /usr/sbin/tqftpserv > /tmp/tqftpserv.log 2>&1 &
-  echo "OSCARO M4.2 tqftpserv started pid $!"
+  echo "OSCARO M4.3 tqftpserv started pid $!"
   /usr/sbin/rmtfs -r -P -s -v > /tmp/rmtfs.log 2>&1 &
-  echo "OSCARO M4.2 rmtfs started pid $! (starts modem via -s)"
+  echo "OSCARO M4.3 rmtfs started pid $! (starts modem via -s)"
   sleep 8
   cat /tmp/rmtfs.log /tmp/tqftpserv.log 2>/dev/null | tail -30
 else
-  echo "OSCARO M4.2 modem.mdt NOT found, daemons/modem not started (see $LOG)"
+  echo "OSCARO M4.3 modem.mdt NOT found, daemons/modem not started (see $LOG)"
 fi
 for r in /sys/class/remoteproc/remoteproc*; do
   [ -e "$r/name" ] && echo "rproc $r name=$(cat $r/name) state=$(cat $r/state 2>/dev/null) fw=$(cat $r/firmware 2>/dev/null)"
@@ -159,7 +159,7 @@ sleep 5
 ls /sys/class/net/ /sys/class/bluetooth/ 2>/dev/null
 dmesg | grep -iE "remoteproc|wlfw|ath10k|hci|qca|PDM" | tail -40
 
-echo "=== OSCARO M4.2 feature dump ==="
+echo "=== OSCARO M4.3 feature dump ==="
 cat /proc/partitions
 ls /sys/class/power_supply/ 2>/dev/null; cat /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/voltage_now 2>/dev/null
 for d in /sys/class/power_supply/*; do [ -e "$d/uevent" ] && echo "-- $d" && cat "$d/uevent"; done
@@ -174,7 +174,7 @@ cat /sys/kernel/debug/devices_deferred 2>/dev/null; mount -t debugfs debugfs /sy
 ip link 2>/dev/null || ifconfig -a
 dmesg | grep -iE "ath10k|wcn3990|hci|bluetooth|qca|firmware" | tail -40
 dmesg | grep -iE "ufshc|ufs|mmc|sdhci|bq27|adreno|msm|gpu|ilitek|touch" | tail -40
-echo "=== OSCARO M4.2 dump end ==="
+echo "=== OSCARO M4.3 dump end ==="
 
 # --- M3 display persistence: fbcon blanking / simpledrm clear fix ---
 # M1.4/M2.1: console text visible then gone, backlight on, dark screen.
@@ -195,12 +195,12 @@ echo -1 > /sys/module/kernel/parameters/consoleblank 2>/dev/null || true
 ( while true; do
     echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
     printf '\033[9;0]' > /dev/tty0 2>/dev/null
-    echo "OSCARO M4.2 alive $(cat /proc/uptime 2>/dev/null) batt=$(cat /sys/class/power_supply/bq27541-0/capacity 2>/dev/null)% telnet 172.16.42.1" > /dev/tty0 2>/dev/null
+    echo "OSCARO M4.3 alive $(cat /proc/uptime 2>/dev/null) batt=$(cat /sys/class/power_supply/bq27541-0/capacity 2>/dev/null)% telnet 172.16.42.1" > /dev/tty0 2>/dev/null
     sleep 5
   done ) &
-echo "OSCARO M4.2 display unblank loop started"
+echo "OSCARO M4.3 display unblank loop started"
 
-# --- M4.2: Kali rootfs on SD, validated + supervised (no panic) ---
+# --- M4.3: Kali rootfs on SD, validated + supervised (no panic) ---
 # M4 device: KERNEL PANIC Attempted to kill init exitcode=0x00000007
 # after exec switch_root /sbin/init. exitcode 7 = SIGBUS (or exit 7):
 # systemd died and, as PID 1, took the kernel with it. Root causes
@@ -212,16 +212,16 @@ echo "OSCARO M4.2 display unblank loop started"
 # qemu --version OK; kernel config has cgroups/namespaces/autofs/
 # seccomp/fanotify (systemd README requirements met, PSI added).
 # SD card had PC-reader I/O errors -> SIGBUS paging systemd/libs
-# from ext4 is also plausible. M4.2: validate + test-exec in chroot
+# from ext4 is also plausible. M4.3: validate + test-exec in chroot
 # BEFORE switch, fix perms/fstab on card, read critical binaries
 # (I/O check), telnet up first, systemd supervised in child PID ns
 # (oscaro-supervise) so its death returns here: dump + shell, no panic.
 # Bypass: cmdline oscaro.noroot -> initramfs telnet shell.
-telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M4.2 telnetd started BEFORE rootfs (telnet 172.16.42.1)"
+telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M4.3 telnetd started BEFORE rootfs (telnet 172.16.42.1)"
 oscaro_dump() {
-  echo "=== OSCARO M4.2 ERROR DUMP $1 ===" > /dev/tty0 2>/dev/null
+  echo "=== OSCARO M4.3 ERROR DUMP $1 ===" > /dev/tty0 2>/dev/null
   {
-    echo "=== OSCARO M4.2 ERROR DUMP $1 ==="
+    echo "=== OSCARO M4.3 ERROR DUMP $1 ==="
     uname -a; cat /proc/cmdline; ls /sys/class/net/ 2>/dev/null
     ls -ld /mnt/root /mnt/root/etc /mnt/root/usr /mnt/root/sbin/init 2>&1
     ls -l /mnt/root/sbin/init /mnt/root/usr/lib/systemd/systemd /mnt/root/lib/ld-linux-aarch64.so.1 2>&1
@@ -238,11 +238,11 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
   done
   if [ -e /dev/disk/by-partlabel/userdata ]; then
     mkdir -p /mnt/root
-    if mount -t ext4 -o rw /dev/disk/by-partlabel/userdata /mnt/root 2>/tmp/mount-root.log; then
+    if mount -t ext4 -o rw,noatime,noload /dev/disk/by-partlabel/userdata /mnt/root 2>/tmp/mount-root.log; then
       OK=1
-      [ -f /mnt/root/etc/oscaro-rootfs ] || { echo "M4.2 validate: no marker"; OK=0; }
-      [ -x /mnt/root/usr/lib/systemd/systemd ] || { echo "M4.2 validate: no systemd exec"; OK=0; }
-      [ -x /mnt/root/lib/ld-linux-aarch64.so.1 ] || { echo "M4.2 validate: no aarch64 linker"; OK=0; }
+      [ -f /mnt/root/etc/oscaro-rootfs ] || { echo "M4.3 validate: no marker"; OK=0; }
+      [ -x /mnt/root/usr/lib/systemd/systemd ] || { echo "M4.3 validate: no systemd exec"; OK=0; }
+      [ -x /mnt/root/lib/ld-linux-aarch64.so.1 ] || { echo "M4.3 validate: no aarch64 linker"; OK=0; }
       [ -e /mnt/root/sbin/init ] || ln -sf /usr/lib/systemd/systemd /mnt/root/sbin/init 2>/dev/null
       # Fix 2770 traverse bug on the card itself (all overlay dirs)
       chmod 755 /mnt/root /mnt/root/etc /mnt/root/usr /mnt/root/usr/local \
@@ -255,7 +255,7 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       # I/O check: page in systemd + linker + libc (SIGBUS hunt)
       for f in usr/lib/systemd/systemd usr/lib/systemd/systemd-executor \
                lib/ld-linux-aarch64.so.1; do
-        cat "/mnt/root/$f" > /dev/null 2>/tmp/read-check.log || { echo "M4.2 validate: read fail $f"; cat /tmp/read-check.log; OK=0; }
+        cat "/mnt/root/$f" > /dev/null 2>/tmp/read-check.log || { echo "M4.3 validate: read fail $f"; cat /tmp/read-check.log; OK=0; }
       done
       ls /mnt/root/usr/lib/aarch64-linux-gnu/libc.so.6 >/dev/null 2>&1 && \
         { cat /mnt/root/usr/lib/aarch64-linux-gnu/libc.so.6 > /dev/null || OK=0; }
@@ -263,22 +263,22 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       if [ "$OK" = 1 ]; then
         chroot /mnt/root /usr/lib/systemd/systemd --version > /tmp/systemd-version.log 2>&1
         RC=$?; cat /tmp/systemd-version.log
-        [ "$RC" = 0 ] || { echo "M4.2 validate: systemd --version rc=$RC"; OK=0; }
+        [ "$RC" = 0 ] || { echo "M4.3 validate: systemd --version rc=$RC"; OK=0; }
         chroot /mnt/root /bin/sh -c 'echo rootfs-sh-ok' > /tmp/rootfs-sh.log 2>&1
         RC=$?; cat /tmp/rootfs-sh.log
-        [ "$RC" = 0 ] || { echo "M4.2 validate: rootfs sh rc=$RC"; OK=0; }
+        [ "$RC" = 0 ] || { echo "M4.3 validate: rootfs sh rc=$RC"; OK=0; }
       fi
       sync
       if [ "$OK" = 1 ]; then
-        echo "OSCARO M4.2 rootfs VALIDATED, supervised systemd (telnet stays up)"
-        echo "OSCARO M4.2 supervised switch to SD" > /dev/pmsg0 2>/dev/null
+        echo "OSCARO M4.3 rootfs VALIDATED, supervised systemd (telnet stays up)"
+        echo "OSCARO M4.3 supervised switch to SD" > /dev/pmsg0 2>/dev/null
         mount --bind /proc /mnt/root/proc 2>/dev/null
         mount --bind /sys /mnt/root/sys 2>/dev/null
         mount --bind /dev /mnt/root/dev 2>/dev/null
-        echo "OSCARO M4.2 supervisor: busybox unshare pid+mount ns, systemd=ns PID1"
+        echo "OSCARO M4.3 supervisor: busybox unshare pid+mount ns, systemd=ns PID1"
         unshare -p -m -f /bin/sh -c 'mount --make-rprivate / 2>/dev/null; mount -t proc proc /mnt/root/proc 2>/dev/null; exec chroot /mnt/root /sbin/init'
         RC=$?
-        echo "OSCARO M4.2 systemd namespace exited rc=$RC" | tee /dev/tty0 2>/dev/null
+        echo "OSCARO M4.3 systemd namespace exited rc=$RC" | tee /dev/tty0 2>/dev/null
         oscaro_dump "systemd exited rc=$RC"
       else
         oscaro_dump "validation failed, staying in initramfs"
@@ -287,15 +287,15 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       cat /tmp/mount-root.log; oscaro_dump "userdata mount failed"
     fi
   else
-    echo "OSCARO M4.2 no userdata partition absent, initramfs shell"
+    echo "OSCARO M4.3 no userdata partition absent, initramfs shell"
   fi
 else
-  echo "OSCARO M4.2 oscaro.noroot set, skipping userdata rootfs"
+  echo "OSCARO M4.3 oscaro.noroot set, skipping userdata rootfs"
 fi
 
 
 # Telnet already started before rootfs; ensure it is up in fallback
-telnetd -l /bin/sh 2>/dev/null; echo "OSCARO M4.2 fallback telnet 172.16.42.1"
+telnetd -l /bin/sh 2>/dev/null; echo "OSCARO M4.3 fallback telnet 172.16.42.1"
 
 echo "OSCARO M1 READY"
 echo "Consoles: ttyGS0 (USB ACM), ttyMSM0/tty0 if present. Shell below."

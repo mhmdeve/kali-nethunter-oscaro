@@ -203,6 +203,20 @@ Work in progress. Milestones:
   + supervised systemd + telnet fallback; super/persist/
   modem untouched. Unproven: systemd boot from userdata,
   display persistence, ssh under Kali.
+  **M4.2 device result (2026-12-23): journal fail** —
+  `EXT4-fs (sda15): JBD2: no valid journal superblock /
+  Could not load journal inode`, fallback telnet, no
+  panic, battery 9%. Image was valid locally; likely
+  fastboot sparse don't-care chunks left old userdata
+  bytes where the journal superblock should land.
+  M4.3 (built, test pending): no-journal ext4 fix —
+  builder makes 4G ext4, 4K blocks, `mke2fs -O
+  ^has_journal`, fsck-gated; init mounts
+  `rw,noatime,noload`. Add journal later in Kali with
+  `resize2fs` + `tune2fs -j`. **No Kali rootfs in the
+  M4.3 zip**; userdata already erased in M4.2. See
+  `docs/README-TEST-M4.3.md`. Unproven: systemd boot
+  from userdata, display persistence, ssh under Kali.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See
