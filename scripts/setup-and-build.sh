@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M1 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.14 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + full build
 #   bash scripts/setup-and-build.sh --skip-setup # build only (tools present)
@@ -7,13 +7,13 @@
 #   bash scripts/setup-and-build.sh --jobs 8     # parallel jobs (default: nproc)
 #   bash scripts/setup-and-build.sh --clean      # wipe src/ and out/ first
 #
-# Output: out/boot-oscaro-m1-7.2-oscaro-m1.img
-#         out/vendor_boot-oscaro-m1-7.2-oscaro-m1.img  (+ raw Image/DTB/initramfs)
+# Output: out/boot-oscaro-m5.14-7.2-oscaro-m5.14.img
+#         out/vendor_boot-oscaro-m5.14-7.2-oscaro-m5.14.img  (+ raw Image/DTB/initramfs)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m1"
+VER="${KVER}-oscaro-m5.14"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -81,6 +81,12 @@ if [ ! -d "$K" ]; then
   tar -C "$SRC" -xf "$SRC/linux-$KVER.tar.xz"
 fi
 
+log "Applying oscaro kernel patch + panel/touch drivers"
+if ! grep -q slice_per_pkt "$K/include/drm/drm_mipi_dsi.h"; then
+  (cd "$K" && patch -p1 < "$REPO/patches/oscaro-m5.14-kernel.patch")
+fi
+cp "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
+cp "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 log "Installing oscaro DTS"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
    "$K/arch/arm64/boot/dts/qcom/"
@@ -88,10 +94,8 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (defconfig + oscaro fragment)"
-make -C "$K" "${MAKE_ARGS[@]}" defconfig
-"$K/scripts/kconfig/merge_config.sh" -m -O "$K" "$K/.config" \
-  "$REPO/config/oscaro-m1.fragment"
+log "Configuring kernel (oscaro-m5.14.config)"
+cp "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
 log "Building kernel Image + DTB (-j$JOBS)"
@@ -149,9 +153,20 @@ for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln 
          ps kill reboot poweroff vi grep sed awk head tail wc df du free top \
          lsusb hexdump dd tar gzip find xargs basename dirname readlink env \
          printenv true false yes seq date hostname id clear stty getty chroot \
-         switch_root sync halt; do
+         switch_root sync halt unshare blkdiscard blockdev losetup stat tr cut sort uniq wc sha256sum md5sum base64 xxd od strings readlink realpath timeout flock setsid nohup; do
   ln -sf busybox "$ROOT/bin/$a"
 done
+# linux-firmware (ath10k/qca/qcom/regulatory) for Wi-Fi/BT
+mkdir -p "$ROOT/lib/firmware/ath10k/WCN3990/hw1.0" "$ROOT/lib/firmware/qca" "$ROOT/lib/firmware/qcom" "$ROOT/usr/sbin" "$ROOT/sbin"
+FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+for f in ath10k/WCN3990/hw1.0/board-2.bin ath10k/WCN3990/hw1.0/firmware-5.bin qca/crbtfw21.tlv qca/crnv21.bin qcom/a630_sqe.fw regulatory.db regulatory.db.p7s; do
+  [ -f "$ROOT/lib/firmware/$f" ] || curl -fsL "$FW/$f" -o "$ROOT/lib/firmware/$f" || echo "WARN firmware $f download failed"
+done
+# rmtfs/tqftpserv/oscaro-lp-vendor: build if sources present, else warn (modem/Wi-Fi need them)
+if [ -f "$REPO/initramfs/oscaro-lp-vendor.c" ]; then
+  ${CROSS_COMPILE:-aarch64-linux-gnu-}gcc -O2 -static -o "$ROOT/usr/sbin/oscaro-lp-vendor" "$REPO/initramfs/oscaro-lp-vendor.c" 2>/dev/null || echo "WARN oscaro-lp-vendor build failed"
+fi
+for b in rmtfs tqftpserv; do command -v $b >/dev/null && cp "$(command -v $b)" "$ROOT/usr/sbin/" || echo "WARN $b not found - build linux-msm/$b and copy to initramfs usr/sbin (modem/Wi-Fi)"; done
 printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"
 printf 'root:x:0:\n' > "$ROOT/etc/group"
 (cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
@@ -168,21 +183,22 @@ cp "$K/arch/arm64/boot/Image" "$OUT/Image-$VER"
 cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
-cp "$REPO/config/oscaro-m1.fragment" "$OUT/"
-cp "$REPO/docs/README-TEST.md" "$REPO/docs/PORTING.md" "$OUT/"
+cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
+cp "$REPO/docs/README-TEST-M5.14.md" "$REPO/scripts/flash.sh" "$OUT/" 2>/dev/null || true
 
-CMDLINE="console=tty0 console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a84000 loglevel=8 ignore_loglevel printk.devkmsg=on rdinit=/init androidboot.hardware=qcom androidboot.usbcontroller=4e00000.dwc3"
+CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" boot \
   --kernel "$OUT/Image-$VER" --ramdisk "$OUT/initramfs-$VER.cpio.gz" \
-  --cmdline "$CMDLINE" -o "$OUT/boot-oscaro-m1-$VER.img"
+  --cmdline "$CMDLINE" -o "$OUT/boot-oscaro-m5.14-$VER.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" vendor \
   --ramdisk "$SRC/vendor-ramdisk.cpio.gz" \
   --dtb "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
-  --cmdline "" -o "$OUT/vendor_boot-oscaro-m1-$VER.img"
+  --cmdline "$CMDLINE" -o "$OUT/vendor_boot-oscaro-m5.14-$VER.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" verify \
-  "$OUT/boot-oscaro-m1-$VER.img" "$OUT/vendor_boot-oscaro-m1-$VER.img"
+  "$OUT/boot-oscaro-m5.14-$VER.img" "$OUT/vendor_boot-oscaro-m5.14-$VER.img"
 dtc -I dtb -O dts -o /dev/null "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
   && echo "dtc round-trip OK"
 
+cp "$REPO/vbmeta-disabled.img" "$OUT/" 2>/dev/null || echo "WARN vbmeta-disabled.img not in repo - use release zip copy"
 (cd "$OUT" && sha256sum * > sha256sums.txt && ls -lh && cat sha256sums.txt)
 log "Done. Test on the INACTIVE slot only — see docs/README-TEST.md"

@@ -20,13 +20,13 @@ if [ "$(id -u)" != 0 ]; then
   echo "Non-root extraction strips tar ownership (sudo breaks, uid 1000 owns rootfs)."
   exit 1
 fi
-TAR="${1:-kali-oscaro-m5.4-full-rootfs.tar.gz}"; SIZE="${2:-6G}"; OUT="userdata-kali-m5.4-full.img"
+TAR="${1:-kali-oscaro-m5.14-full-rootfs.tar.gz}"; SIZE="${2:-8G}"; OUT="${3:-userdata-kali-m5.14-full.img}"
 [ -f "$TAR" ] || { echo "tar not found: $TAR"; exit 1; }
 for t in mke2fs e2fsck dumpe2fs debugfs; do command -v "$t" >/dev/null || { echo "install e2fsprogs ($t)"; exit 1; }; done
 TMP="$(mktemp -d -p .)"; trap 'rm -rf "$TMP"' EXIT
 echo "Extracting $TAR (numeric-owner, preserve perms)..."
 tar --numeric-owner -xpf "$TAR" -C "$TMP"
-for f in etc/oscaro-rootfs usr/lib/systemd/systemd usr/bin/phosh-session usr/bin/phoc usr/bin/squeekboard usr/sbin/seatd usr/bin/nmcli; do
+for f in etc/oscaro-rootfs usr/lib/systemd/systemd usr/bin/phosh-session usr/libexec/phosh usr/bin/phoc usr/bin/gnome-session usr/libexec/gsd-xsettings usr/bin/squeekboard usr/sbin/seatd usr/bin/nmcli usr/local/sbin/oscaro-phosh-debug usr/local/sbin/oscaro-phosh-session; do
   [ -e "$TMP/$f" ] || { echo "ERROR missing $f - wrong tar?"; exit 1; }
 done
 # Ownership sanity: sudo must be root-owned setuid in staging
@@ -38,6 +38,12 @@ rm -f "$TMP/etc/ld.so.preload"
 find "$TMP" -type f ! -perm -u+rw -exec chmod u+rw {} + 2>/dev/null || true
 find "$TMP" -type d ! -perm -u+rwx -exec chmod u+rwx {} + 2>/dev/null || true
 printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime,data=ordered,barrier=1,commit=5 0 1\n' > "$TMP/etc/fstab"
+grep -q kali.download "$TMP/etc/apt/sources.list" || { echo "ERROR apt mirror not kali.download"; exit 1; }
+grep -q 'APT::Sandbox::User "root"' "$TMP/etc/apt/apt.conf.d/99oscaro" || { echo "ERROR apt sandbox root config missing"; exit 1; }
+grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/usr/local/sbin/oscaro-phosh-session" || { echo "ERROR glycin fix missing in session"; exit 1; }
+grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/usr/local/sbin/oscaro-phosh-debug" || { echo "ERROR glycin fix missing in debug"; exit 1; }
+grep -q GDK_PIXBUF_DISABLE_GLYCIN=1 "$TMP/etc/systemd/system/phosh.service.d/oscaro.conf" || { echo "ERROR glycin fix missing in override"; exit 1; }
+[ -x "$TMP/usr/local/sbin/oscaro-phosh-session" ] || { echo "ERROR session script not executable"; exit 1; }
 rm -f "$OUT"
 mke2fs -q -t ext4 -b 4096 -O metadata_csum,64bit,^has_journal -L OSCARO_ROOT -d "$TMP" "$OUT" "$SIZE"
 echo "fsck gate..."
@@ -50,4 +56,4 @@ debugfs -R 'cat /etc/oscaro-rootfs' "$OUT" >/dev/null
 debugfs -R 'stat /usr/bin/sudo' "$OUT" 2>/dev/null | grep -E 'Inode|User|Mode' || true
 ls -lh "$OUT"; sha256sum "$OUT"
 echo "Flash: fastboot flash userdata $OUT  (ERASES userdata!)"
-echo "Then flash M5.7 boot: journal created on-device at first boot."
+echo "Then flash M5.14 boot: journal created on-device at first boot."

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Flash oscaro M5.14 (Kali NetHunter Pro) to slot A. Slot B untouched.
+# Usage:
+#   bash flash.sh                # boot only (userdata untouched)
+#   bash flash.sh --userdata     # ALSO flash userdata (ERASES userdata,
+#                                # asks explicit confirmation)
+#   bash flash.sh --yes          # skip boot confirmation (not userdata)
+# Run from the folder containing the .img files (unzipped release),
+# or from repo root with images in out/.
+set -euo pipefail
+cd "$(dirname "$0")"
+# Locate images: current dir, parent (scripts/ in repo), or out/
+for d in . .. out ../out; do
+  if ls "$d"/boot-oscaro-m5.14-*.img >/dev/null 2>&1; then cd "$d"; break; fi
+done
+BOOT=$(ls boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
+VENDOR=$(ls vendor_boot-oscaro-m5.14-*.img 2>/dev/null | head -1 || true)
+USERDATA_IMG=$(ls userdata-kali-m5.14-full.img 2>/dev/null | head -1 || true)
+[ -n "$BOOT" ] && [ -n "$VENDOR" ] && [ -f vbmeta-disabled.img ] || {
+  echo "ERROR: boot/vendor_boot/vbmeta-disabled images not found in $(pwd)"; exit 1; }
+
+FLASH_USERDATA=0; YES=0
+for a in "$@"; do case "$a" in
+  --userdata) FLASH_USERDATA=1 ;;
+  --yes) YES=1 ;;
+  -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+  *) echo "unknown option: $a" >&2; exit 2 ;;
+esac; done
+
+command -v fastboot >/dev/null || { echo "ERROR: fastboot not in PATH"; exit 1; }
+
+echo "== Checksums"
+if ls sha256sums*.txt >/dev/null 2>&1; then
+  for s in sha256sums*.txt; do
+    # only verify files present in this folder
+    grep -E "  ($BOOT|$VENDOR|vbmeta-disabled.img|userdata-kali-m5.14-full.img|kali-oscaro-m5.14-full-rootfs.tar.gz)$" "$s" \
+      | sha256sum -c - || { echo "ERROR: checksum mismatch ($s)"; exit 1; }
+  done
+else echo "no sha256sums file, skipping"; fi
+
+echo "== Device check (must be oscaro / CPH2409, unlocked)"
+fastboot devices | grep -q . || { echo "ERROR: no fastboot device"; exit 1; }
+getvar() { fastboot getvar "$1" 2>&1 | sed -n "s/.*$1: *//p" | head -1; }
+PRODUCT=$(getvar product); UNLOCKED=$(getvar unlocked); SLOT=$(getvar current-slot)
+echo "product=$PRODUCT unlocked=$UNLOCKED current-slot=$SLOT"
+case "$PRODUCT" in
+  oscaro|CPH2409|OP535DL1) ;;
+  *) echo "ERROR: product '$PRODUCT' is not oscaro/CPH2409 - refusing"; exit 1 ;;
+esac
+[ "$UNLOCKED" = "yes" ] || { echo "ERROR: bootloader not unlocked"; exit 1; }
+
+echo
+echo "Will flash slot A only: $BOOT, $VENDOR, erase dtbo_a, vbmeta_a=disabled, set-active a"
+[ "$FLASH_USERDATA" = 1 ] && echo "AND userdata: $USERDATA_IMG (ERASES all userdata!)"
+if [ "$YES" = 0 ]; then
+  printf 'Continue? [y/N] '; read -r ans
+  case "$ans" in y|Y|yes) ;; *) echo aborted; exit 1 ;; esac
+fi
+if [ "$FLASH_USERDATA" = 1 ]; then
+  [ -n "$USERDATA_IMG" ] || { echo "ERROR: userdata image not found"; exit 1; }
+  echo "WARNING: flashing userdata ERASES Android/Kali data on userdata."
+  printf 'Type ERASE-USERDATA to confirm: '; read -r ans
+  [ "$ans" = "ERASE-USERDATA" ] || { echo "userdata not confirmed, aborted"; exit 1; }
+fi
+
+echo "== Flashing"
+fastboot flash boot_a "$BOOT"
+fastboot flash vendor_boot_a "$VENDOR"
+fastboot erase dtbo_a
+fastboot flash vbmeta_a vbmeta-disabled.img
+[ "$FLASH_USERDATA" = 1 ] && fastboot flash userdata "$USERDATA_IMG"
+fastboot --set-active=a
+echo "== Rebooting into Kali (slot a)"
+fastboot reboot
+cat <<'EOF'
+Test: photo GUI; ssh root@172.16.42.1 (USB) - grep GDK_PIXBUF /usr/local/sbin/oscaro-phosh-*; cat /var/log/oscaro-phosh.log
+Wi-Fi: oscaro-wifi "SSID" "PASSWORD"   Grow rootfs: resize2fs /dev/disk/by-partlabel/userdata
+Rollback: fastboot --set-active=b && fastboot reboot   (slot B untouched;
+if userdata was flashed, Android on B needs userdata format + restore)
+EOF

@@ -1,0 +1,394 @@
+--- a/drivers/clk/qcom/dispcc-sm6375.c
++++ b/drivers/clk/qcom/dispcc-sm6375.c
+@@ -477,6 +477,7 @@
+ };
+ 
+ static struct clk_branch disp_cc_sleep_clk = {
++	.halt_reg = 0x5004,
+ 	.halt_check = BRANCH_HALT,
+ 	.clkr = {
+ 		.enable_reg = 0x5004,
+@@ -490,6 +491,7 @@
+ };
+ 
+ static struct clk_branch disp_cc_xo_clk = {
++	.halt_reg = 0x5008,
+ 	.halt_check = BRANCH_HALT,
+ 	.clkr = {
+ 		.enable_reg = 0x5008,
+--- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
+@@ -838,14 +838,15 @@
+ 		.chip_ids = ADRENO_CHIP_IDS(0x06010901),
+ 		.family = ADRENO_6XX_GEN1,
+ 		.revn = 619,
++		/* A619_holi is GMU-less (OnePlusOSS holi-gpu.dtsi:13
++		 * adreno-gpu-a619-holi, gmu_wrapper reg only) */
+ 		.fw = {
+ 			[ADRENO_FW_SQE] = "a630_sqe.fw",
+-			[ADRENO_FW_GMU] = "a619_gmu.bin",
+ 		},
+ 		.gmem = SZ_512K,
+ 		.quirks = ADRENO_QUIRK_4GB_VA,
+ 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+-		.funcs = &a6xx_gpu_funcs,
++		.funcs = &a6xx_gmuwrapper_funcs,
+ 		.zapfw = "a615_zap.mdt",
+ 		.a6xx = &(const struct a6xx_info) {
+ 			.hwcg = a615_hwcg,
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2044,8 +2044,9 @@
+ 	dsc_common_mode = 0;
+ 	if (num_dsc > 1)
+ 		dsc_common_mode |= DSC_MODE_SPLIT_PANEL;
+-	if (dpu_encoder_use_dsc_merge(enc_master->parent))
+-		dsc_common_mode |= DSC_MODE_MULTIPLEX;
++	if (dpu_encoder_use_dsc_merge(enc_master->parent) ||
++	    dsc->slice_count > num_dsc)
++		dsc_common_mode |= DSC_MODE_MULTIPLEX; /* M5.9 soft slices */
+ 	if (enc_master->intf_mode == INTF_MODE_VIDEO)
+ 		dsc_common_mode |= DSC_MODE_VIDEO;
+ 
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -166,6 +166,7 @@
+ 
+ 	struct drm_display_mode *mode;
+ 	struct drm_dsc_config *dsc;
++	unsigned int slice_per_pkt;
+ 
+ 	/* connected device info */
+ 	unsigned int channel;
+@@ -938,17 +939,11 @@
+ 	slice_per_intf = dsc->slice_count;
+ 
+ 	total_bytes_per_intf = dsc->slice_chunk_size * slice_per_intf;
+-	bytes_per_pkt = dsc->slice_chunk_size; /* * slice_per_pkt; */
++	bytes_per_pkt = dsc->slice_chunk_size * msm_host->slice_per_pkt;
+ 
+ 	eol_byte_num = total_bytes_per_intf % 3;
+ 
+-	/*
+-	 * Typically, pkt_per_line = slice_per_intf * slice_per_pkt.
+-	 *
+-	 * Since the current driver only supports slice_per_pkt = 1,
+-	 * pkt_per_line will be equal to slice per intf for now.
+-	 */
+-	pkt_per_line = slice_per_intf;
++	pkt_per_line = slice_per_intf / msm_host->slice_per_pkt;
+ 
+ 	if (is_cmd_mode) /* packet data type */
+ 		reg = DSI_COMMAND_COMPRESSION_MODE_CTRL_STREAM0_DATATYPE(MIPI_DSI_DCS_LONG_WRITE);
+@@ -1102,14 +1097,9 @@
+ 		if (!msm_host->dsc)
+ 			wc = hdisplay * mipi_dsi_pixel_format_to_bpp(msm_host->format) / 8 + 1;
+ 		else
+-			/*
+-			 * When DSC is enabled, WC = slice_chunk_size * slice_per_pkt + 1.
+-			 * Currently, the driver only supports default value of slice_per_pkt = 1
+-			 *
+-			 * TODO: Expand mipi_dsi_device struct to hold slice_per_pkt info
+-			 *       and adjust DSC math to account for slice_per_pkt.
+-			 */
+-			wc = msm_host->dsc->slice_chunk_size + 1;
++			/* WC = slice_chunk_size * slice_per_pkt + 1. */
++			wc = msm_host->dsc->slice_chunk_size *
++				msm_host->slice_per_pkt + 1;
+ 
+ 		dsi_write(msm_host, REG_DSI_CMD_MDP_STREAM0_CTRL,
+ 			DSI_CMD_MDP_STREAM0_CTRL_WORD_COUNT(wc) |
+@@ -1720,6 +1710,11 @@
+ 	msm_host->mode_flags = dsi->mode_flags;
+ 	if (dsi->dsc)
+ 		msm_host->dsc = dsi->dsc;
++	msm_host->slice_per_pkt = dsi->slice_per_pkt ? dsi->slice_per_pkt : 1;
++	if (msm_host->dsc &&
++	    (msm_host->slice_per_pkt > msm_host->dsc->slice_count ||
++	     msm_host->dsc->slice_count % msm_host->slice_per_pkt))
++		return -EINVAL;
+ 
+ 	if (msm_host->format == MIPI_DSI_FMT_RGB101010) {
+ 		if (!msm_dsi_host_version_geq(msm_host, MSM_DSI_VER_MAJOR_6G,
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -497,6 +497,23 @@
+ 	if (pll_7nm->slave)
+ 		dsi_pll_enable_pll_bias(pll_7nm->slave);
+ 
++	/*
++	 * Oscar o M5.4: if the PLL registers were lost (GDSC/CX power
++	 * collapse before first prepare, dec/frac read back 0, lock
++	 * status 0), reprogram the cached VCO rate before starting
++	 * the PLL, mirroring dsi_pll_10nm_vco_prepare() which always
++	 * calls vco_set_rate(). Without this, prepare starts an
++	 * unprogrammed PLL and lock always fails.
++	 */
++	if (pll_7nm->vco_current_rate &&
++	    !(readl(pll_7nm->phy->pll_base +
++		    REG_DSI_7nm_PHY_PLL_DECIMAL_DIV_START_1) & 0xff)) {
++		rc = dsi_pll_7nm_vco_set_rate(hw, pll_7nm->vco_current_rate,
++					      VCO_REF_CLK_RATE);
++		if (rc)
++			goto error;
++	}
++
+ 	/* Start PLL */
+ 	writel(BIT(0), pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
+ 
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -328,6 +328,14 @@
+ 	  Say Y if you want to enable support for panels based on the
+ 	  Ilitek ILI9881c controller.
+ 
++config DRM_PANEL_ILITEK_ILI7807S
++	tristate "Ilitek ILI7807S DSI panel"
++	depends on GPIOLIB && OF && DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	select DRM_DISPLAY_DSC_HELPER
++	help
++	  Ilitek ILI7807S 1080x2412 DSC panel (oscaro).
++
+ config DRM_PANEL_ILITEK_ILI9882T
+ 	tristate "Ilitek ILI9882t-based panels"
+ 	depends on OF
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -131,3 +131,4 @@
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_ILITEK_ILI7807S) += panel-ilitek-ili7807s.o
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -1415,3 +1415,9 @@
+ 	  module will be called himax_hx83112b.
+ 
+ endif
++
++config TOUCHSCREEN_ILITEK_ILI7807S_SPI
++	tristate "Ilitek ILI7807S SPI touchscreen (oscaro bring-up)"
++	depends on SPI
++	help
++	  Raw-capture bring-up driver; protocol decode TBD.
+--- a/drivers/input/touchscreen/Makefile
++++ b/drivers/input/touchscreen/Makefile
+@@ -119,3 +119,4 @@
+ obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
+ obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
+ obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
++obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o
+--- a/drivers/net/wireless/ath/ath10k/qmi.c
++++ b/drivers/net/wireless/ath/ath10k/qmi.c
+@@ -29,6 +29,147 @@
+ #define SMEM_IMAGE_VERSION_ENTRY_SIZE	128
+ #define SMEM_IMAGE_VERSION_NAME_SIZE	75
+ 
++
++/* --- DMS MAC (oscaro M3.4, downstream-traced) ---
++ * Downstream OnePlusOSS icnss2: icnss_dms_init() qmi_add_lookup
++ * DMS_SERVICE_ID_V01=0x02/VERS=0x01 (icnss2/qmi.c:916-917,
++ * cnss_utils/device_management_service_v01.h:8-12), MAC via
++ * QMI_DMS_GET_MAC_ADDRESS_REQ_V01=0x005C device=WLAN(0)
++ * (icnss2/qmi.c:736-795), then WLFW mac req
++ * (icnss2/main.c:573-608 icnss_setup_dms_mac). Mainline ath10k
++ * had no DMS client -> invalid MAC/random. Non-fatal on failure.
++ */
++#define DMS_SERVICE_ID_V01 0x02
++#define DMS_SERVICE_VERS_V01 0x01
++#define QMI_DMS_GET_MAC_ADDRESS_REQ_V01 0x005C
++#define QMI_DMS_MAC_ADDR_MAX_V01 8
++
++struct dms_get_mac_req {
++	s32 device;
++};
++struct dms_get_mac_resp {
++	struct qmi_response_type_v01 resp;
++	u8 mac_address_valid;
++	u32 mac_address_len;
++	u8 mac_address[QMI_DMS_MAC_ADDR_MAX_V01];
++};
++static const struct qmi_elem_info dms_get_mac_req_ei[] = {
++	{ .data_type = QMI_SIGNED_4_BYTE_ENUM, .elem_len = 1,
++	  .elem_size = sizeof(s32), .array_type = NO_ARRAY,
++	  .tlv_type = 0x01, .offset = offsetof(struct dms_get_mac_req, device) },
++	{ .data_type = QMI_EOTI, .array_type = NO_ARRAY,
++	  .tlv_type = QMI_COMMON_TLV_TYPE },
++};
++static const struct qmi_elem_info dms_get_mac_resp_ei[] = {
++	{ .data_type = QMI_STRUCT, .elem_len = 1,
++	  .elem_size = sizeof(struct qmi_response_type_v01),
++	  .array_type = NO_ARRAY, .tlv_type = 0x02,
++	  .offset = offsetof(struct dms_get_mac_resp, resp),
++	  .ei_array = qmi_response_type_v01_ei },
++	{ .data_type = QMI_OPT_FLAG, .elem_len = 1, .elem_size = sizeof(u8),
++	  .array_type = NO_ARRAY, .tlv_type = 0x10,
++	  .offset = offsetof(struct dms_get_mac_resp, mac_address_valid) },
++	{ .data_type = QMI_DATA_LEN, .elem_len = 1, .elem_size = sizeof(u8),
++	  .array_type = NO_ARRAY, .tlv_type = 0x10,
++	  .offset = offsetof(struct dms_get_mac_resp, mac_address_len) },
++	{ .data_type = QMI_UNSIGNED_1_BYTE, .elem_len = QMI_DMS_MAC_ADDR_MAX_V01,
++	  .elem_size = sizeof(u8), .array_type = VAR_LEN_ARRAY,
++	  .tlv_type = 0x10,
++	  .offset = offsetof(struct dms_get_mac_resp, mac_address) },
++	{ .data_type = QMI_EOTI, .array_type = NO_ARRAY,
++	  .tlv_type = QMI_COMMON_TLV_TYPE },
++};
++
++static int ath10k_qmi_dms_new_server(struct qmi_handle *hdl,
++				     struct qmi_service *service)
++{
++	struct ath10k_qmi *qmi = container_of(hdl, struct ath10k_qmi, dms_hdl);
++	int ret;
++
++	qmi->dms_sq.sq_family = AF_QIPCRTR;
++	qmi->dms_sq.sq_node = service->node;
++	qmi->dms_sq.sq_port = service->port;
++	ret = kernel_connect(hdl->sock, (struct sockaddr_unsized *)&qmi->dms_sq,
++			     sizeof(qmi->dms_sq), 0);
++	if (!ret)
++		qmi->dms_connected = true;
++	return ret;
++}
++
++static void ath10k_qmi_dms_del_server(struct qmi_handle *hdl,
++				      struct qmi_service *service)
++{
++	struct ath10k_qmi *qmi = container_of(hdl, struct ath10k_qmi, dms_hdl);
++
++	qmi->dms_connected = false;
++}
++
++static const struct qmi_ops ath10k_qmi_dms_ops = {
++	.new_server = ath10k_qmi_dms_new_server,
++	.del_server = ath10k_qmi_dms_del_server,
++};
++
++/* Downstream icnss_qmi_get_dms_mac + icnss_wlfw_wlan_mac_req_send_sync.
++ * Never log the MAC itself. Failure keeps random-MAC fallback.
++ */
++static void ath10k_qmi_setup_dms_mac(struct ath10k_qmi *qmi)
++{
++	struct ath10k *ar = qmi->ar;
++	struct dms_get_mac_req req = { .device = 0 }; /* DMS_DEVICE_MAC_WLAN */
++	struct dms_get_mac_resp resp = {};
++	struct wlfw_mac_addr_req_msg_v01 wreq = {};
++	struct wlfw_mac_addr_resp_msg_v01 wresp = {};
++	struct qmi_txn txn;
++	int i, ret;
++
++	if (qmi->mac_valid)
++		return;
++	for (i = 0; i < 50 && !qmi->dms_connected; i++)
++		msleep(100);
++	if (!qmi->dms_connected) {
++		ath10k_warn(ar, "qmi DMS not connected, MAC fallback\n");
++		return;
++	}
++	ret = qmi_txn_init(&qmi->dms_hdl, &txn, dms_get_mac_resp_ei, &resp);
++	if (ret < 0)
++		return;
++	ret = qmi_send_request(&qmi->dms_hdl, NULL, &txn,
++			       QMI_DMS_GET_MAC_ADDRESS_REQ_V01, 7, dms_get_mac_req_ei, &req);
++	if (ret < 0) {
++		qmi_txn_cancel(&txn);
++		return;
++	}
++	ret = qmi_txn_wait(&txn, 5 * HZ);
++	if (ret < 0 || resp.resp.result != QMI_RESULT_SUCCESS_V01 ||
++	    !resp.mac_address_valid || resp.mac_address_len != ETH_ALEN ||
++	    !is_valid_ether_addr(resp.mac_address)) {
++		ath10k_warn(ar, "qmi DMS MAC unavailable ret=%d result=%d err=%d\n",
++			    ret, resp.resp.result, resp.resp.error);
++		return;
++	}
++	ether_addr_copy(ar->mac_addr, resp.mac_address);
++	qmi->mac_valid = true;
++	ath10k_info(ar, "qmi DMS MAC obtained from modem NV\n");
++
++	wreq.mac_addr_valid = 1;
++	ether_addr_copy(wreq.mac_addr, ar->mac_addr);
++	ret = qmi_txn_init(&qmi->qmi_hdl, &txn,
++			   wlfw_mac_addr_resp_msg_v01_ei, &wresp);
++	if (ret < 0)
++		return;
++	ret = qmi_send_request(&qmi->qmi_hdl, NULL, &txn,
++			       QMI_WLFW_MAC_ADDR_REQ_V01,
++			       WLFW_MAC_ADDR_REQ_MSG_V01_MAX_MSG_LEN,
++			       wlfw_mac_addr_req_msg_v01_ei, &wreq);
++	if (ret < 0) {
++		qmi_txn_cancel(&txn);
++		return;
++	}
++	ret = qmi_txn_wait(&txn, 5 * HZ);
++	ath10k_info(ar, "qmi WLFW MAC req ret=%d result=%d\n",
++		    ret, wresp.resp.result);
++}
++
+ static int ath10k_qmi_map_msa_permission(struct ath10k_qmi *qmi,
+ 					 struct ath10k_msa_mem_info *mem_info)
+ {
+@@ -815,6 +956,8 @@
+ 	if (ret)
+ 		return;
+ 
++	ath10k_qmi_setup_dms_mac(qmi);
++
+ 	if (qmi->fw_ready) {
+ 		ath10k_snoc_fw_indication(ar, ATH10K_QMI_EVENT_FW_READY_IND);
+ 		return;
+@@ -1112,6 +1255,11 @@
+ 	spin_lock_init(&qmi->event_lock);
+ 	INIT_WORK(&qmi->event_work, ath10k_qmi_driver_event_work);
+ 
++	ret = qmi_handle_init(&qmi->dms_hdl, 256, &ath10k_qmi_dms_ops, NULL);
++	if (!ret)
++		qmi_add_lookup(&qmi->dms_hdl, DMS_SERVICE_ID_V01,
++			       DMS_SERVICE_VERS_V01, 0);
++
+ 	ret = qmi_add_lookup(&qmi->qmi_hdl, QMI_SERVICE_ID_WLFW,
+ 			     WLFW_SERVICE_VERS_V01, 0);
+ 	if (ret)
+@@ -1137,6 +1285,7 @@
+ 	struct ath10k_qmi *qmi = ar_snoc->qmi;
+ 
+ 	qmi->state = ATH10K_QMI_STATE_DEINIT;
++	qmi_handle_release(&qmi->dms_hdl);
+ 	qmi_handle_release(&qmi->qmi_hdl);
+ 	cancel_work_sync(&qmi->event_work);
+ 	destroy_workqueue(qmi->event_wq);
+--- a/drivers/net/wireless/ath/ath10k/qmi.h
++++ b/drivers/net/wireless/ath/ath10k/qmi.h
+@@ -91,6 +91,11 @@
+ struct ath10k_qmi {
+ 	struct ath10k *ar;
+ 	struct qmi_handle qmi_hdl;
++	/* DMS (modem NV MAC), downstream icnss2 qmi_dms equivalent */
++	struct qmi_handle dms_hdl;
++	struct sockaddr_qrtr dms_sq;
++	bool dms_connected;
++	bool mac_valid;
+ 	struct sockaddr_qrtr sq;
+ 	struct work_struct event_work;
+ 	struct workqueue_struct *event_wq;
+--- a/drivers/soc/qcom/qcom_pd_mapper.c
++++ b/drivers/soc/qcom/qcom_pd_mapper.c
+@@ -615,6 +615,7 @@
+ 	{ .compatible = "qcom,sm4250", .data = sm6115_domains, },
+ 	{ .compatible = "qcom,sm6115", .data = sm6115_domains, },
+ 	{ .compatible = "qcom,sm6350", .data = sm6350_domains, },
++	{ .compatible = "qcom,sm6375", .data = sm6350_domains, },
+ 	{ .compatible = "qcom,sm7150", .data = sm7150_domains, },
+ 	{ .compatible = "qcom,sm7225", .data = sm6350_domains, },
+ 	{ .compatible = "qcom,sm7325", .data = sc7280_domains, },
+--- a/include/drm/drm_mipi_dsi.h
++++ b/include/drm/drm_mipi_dsi.h
+@@ -195,6 +195,7 @@
+ 	unsigned long hs_rate;
+ 	unsigned long lp_rate;
+ 	struct drm_dsc_config *dsc;
++	unsigned int slice_per_pkt;
+ };
+ 
+ /**

@@ -1,0 +1,87 @@
+#!/bin/bash
+set -euo pipefail
+R="$1"
+# mirror + apt sandbox
+printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > "$R/etc/apt/sources.list"
+mkdir -p "$R/etc/apt/apt.conf.d"
+printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\n' > "$R/etc/apt/apt.conf.d/99oscaro"
+printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$R/etc/resolv.conf"; chmod 644 "$R/etc/resolv.conf"
+sed -i '/hatch-egress-proxy/d' "$R/etc/hosts" || true
+rm -f "$R/etc/ld.so.preload" "$R/usr/bin/qemu-aarch64-static"
+# session scripts (same as M5.13 init writes, baked in too)
+mkdir -p "$R/usr/local/sbin" "$R/etc/systemd/system/phosh.service.d" "$R/etc/systemd/system.conf.d" "$R/var/log/journal" "$R/etc/systemd/journald.conf.d"
+cat > "$R/usr/local/sbin/oscaro-phosh-debug" <<'EOP'
+#!/bin/sh
+exec >>/var/log/oscaro-phosh.log 2>&1
+export GDK_PIXBUF_DISABLE_GLYCIN=1
+echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
+ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
+export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PHOC_DEBUG=all WLR_DEBUG=1 G_MESSAGES_DEBUG=all
+export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
+ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
+dbus-run-session -- /usr/bin/phoc -v -S -C /usr/share/phosh/phoc.ini -E /usr/local/sbin/oscaro-phosh-session
+RC=$?; echo "=== phoc exited rc=$RC $(date) ==="; sync; exit $RC
+EOP
+cat > "$R/usr/local/sbin/oscaro-phosh-session" <<'EOS'
+#!/bin/sh
+exec >>/var/log/oscaro-phosh.log 2>&1
+export GDK_PIXBUF_DISABLE_GLYCIN=1
+echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
+systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
+/usr/bin/squeekboard &
+echo "squeekboard pid $!"
+exec /usr/libexec/phosh
+EOS
+chmod 755 "$R/usr/local/sbin/oscaro-phosh-debug" "$R/usr/local/sbin/oscaro-phosh-session"
+sh -n "$R/usr/local/sbin/oscaro-phosh-debug"; sh -n "$R/usr/local/sbin/oscaro-phosh-session"
+cat > "$R/etc/systemd/system/phosh.service.d/oscaro.conf" <<'EOP'
+[Unit]
+After=seatd.service systemd-user-sessions.service
+Wants=seatd.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+[Service]
+User=kali
+ExecStart=
+ExecStart=/usr/local/sbin/oscaro-phosh-debug
+ExecStartPost=
+TTYPath=/dev/tty7
+TTYReset=no
+TTYVHangup=no
+TTYVTDisallocate=no
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+PAMName=login
+Environment=GDK_PIXBUF_DISABLE_GLYCIN=1
+Restart=always
+RestartSec=5
+EOP
+mkdir -p "$R/etc/environment.d"; printf 'GDK_PIXBUF_DISABLE_GLYCIN=1\n' > "$R/etc/environment.d/oscaro-glycin.conf"
+printf '[Manager]\nRuntimeWatchdogSec=0\nRebootWatchdogSec=0\n' > "$R/etc/systemd/system.conf.d/oscaro.conf"
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' > "$R/etc/systemd/journald.conf.d/oscaro.conf"
+chmod 2755 "$R/var/log/journal" 2>/dev/null || chmod 755 "$R/var/log/journal"
+mkdir -p "$R/etc/systemd/system/graphical.target.wants" "$R/etc/systemd/system/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/phosh.service "$R/etc/systemd/system/graphical.target.wants/phosh.service"
+ln -sf /usr/lib/systemd/system/seatd.service "$R/etc/systemd/system/multi-user.target.wants/seatd.service" 2>/dev/null || true
+ln -sf /usr/lib/systemd/system/NetworkManager.service "$R/etc/systemd/system/multi-user.target.wants/NetworkManager.service" 2>/dev/null || true
+ln -sf graphical.target "$R/etc/systemd/system/default.target"
+rm -f "$R/etc/systemd/system/multi-user.target.wants/oscaro-watchdog.service"
+# gdm3 pulled by gnome-session deps: Phosh is the shell, gdm must not run
+rm -f "$R/etc/systemd/system/display-manager.service"
+ln -sf /dev/null "$R/etc/systemd/system/gdm3.service"
+ln -sf /dev/null "$R/etc/systemd/system/gdm.service"
+# sudo fixed
+chown root:root "$R/usr/bin/sudo"; chmod 4755 "$R/usr/bin/sudo"
+# no credentials: wifi/NM connections, histories, ssh host keys regenerated on device? keep host keys out
+rm -f "$R"/etc/NetworkManager/system-connections/* "$R"/etc/ssh/ssh_host_* "$R/root/.bash_history" "$R/home/kali/.bash_history" "$R/home/kali/.zsh_history" 2>/dev/null || true
+printf 'oscaro m5.13-full kali phosh gui gnome-session\n' > "$R/etc/oscaro-rootfs"
+# clean apt cache/lists size
+rm -rf "$R/var/cache/apt/archives/"*.deb "$R/var/lib/apt/lists/"* 2>/dev/null || true
+mkdir -p "$R/var/lib/apt/lists/partial" "$R/var/cache/apt/archives/partial"
+echo overlay-ok
+ls -l "$R/usr/local/sbin/oscaro-phosh-"* "$R/usr/bin/sudo" "$R/usr/bin/gnome-session"
+cat "$R/etc/apt/sources.list" "$R/etc/apt/apt.conf.d/99oscaro"
