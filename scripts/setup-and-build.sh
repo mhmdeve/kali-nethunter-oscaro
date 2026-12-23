@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Setup tools and build the oscaro NetHunter Pro M1 images natively.
+#
+#   bash scripts/setup-and-build.sh              # setup + full build
+#   bash scripts/setup-and-build.sh --skip-setup # build only (tools present)
+#   bash scripts/setup-and-build.sh --setup-only # install tools only
+#   bash scripts/setup-and-build.sh --jobs 8     # parallel jobs (default: nproc)
+#   bash scripts/setup-and-build.sh --clean      # wipe src/ and out/ first
+#
+# Output: out/boot-oscaro-m1-7.2-oscaro-m1.img
+#         out/vendor_boot-oscaro-m1-7.2-oscaro-m1.img  (+ raw Image/DTB/initramfs)
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+KVER="7.2"
+VER="${KVER}-oscaro-m1"
+SRC="$REPO/src"
+K="$SRC/linux-$KVER"
+OUT="$REPO/out"
+JOBS="$(nproc 2>/dev/null || echo 4)"
+DO_SETUP=1
+SETUP_ONLY=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --skip-setup) DO_SETUP=0 ;;
+    --setup-only) SETUP_ONLY=1 ;;
+    --jobs) JOBS="$2"; shift ;;
+    --clean) rm -rf "$SRC" "$OUT" ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+log() { printf '\n== %s\n' "$*"; }
+SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+
+setup_tools() {
+  log "Installing build tools"
+  if command -v apt-get >/dev/null; then
+    $SUDO apt-get update
+    $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      build-essential bc flex bison libssl-dev libelf-dev cpio \
+      device-tree-compiler clang lld llvm gcc-aarch64-linux-gnu \
+      curl xz-utils python3 file
+  elif command -v dnf >/dev/null; then
+    $SUDO dnf install -y gcc make bc flex bison openssl-devel elfutils-libelf-devel \
+      cpio dtc clang lld llvm gcc-aarch64-linux-gnu curl xz python3 file
+  elif command -v pacman >/dev/null; then
+    $SUDO pacman -Syu --needed --noconfirm base-devel bc flex bison openssl \
+      libelf cpio dtc clang lld llvm aarch64-linux-gnu-gcc curl xz python file
+  else
+    echo "No apt/dnf/pacman found. Install manually: gcc/clang, lld, bc, flex," >&2
+    echo "bison, libssl-dev, libelf-dev, cpio, dtc, aarch64 cross gcc, curl, xz, python3" >&2
+    exit 1
+  fi
+}
+
+[ "$DO_SETUP" -eq 1 ] && setup_tools
+[ "$SETUP_ONLY" -eq 1 ] && { log "Tools installed. Run without --setup-only to build."; exit 0; }
+
+# Compiler route: LLVM/clang if present, else aarch64 cross gcc.
+MAKE_ARGS=(ARCH=arm64)
+if command -v clang >/dev/null && command -v ld.lld >/dev/null; then
+  MAKE_ARGS+=(LLVM=1)
+  log "Compiler: clang/LLVM"
+elif [ "$(uname -m)" = "aarch64" ]; then
+  log "Compiler: native gcc (arm64 host)"
+else
+  MAKE_ARGS+=(CROSS_COMPILE=aarch64-linux-gnu-)
+  log "Compiler: aarch64-linux-gnu-gcc"
+fi
+
+log "Fetching Linux $KVER"
+mkdir -p "$SRC" "$OUT"
+if [ ! -d "$K" ]; then
+  [ -f "$SRC/linux-$KVER.tar.xz" ] || \
+    curl -fL "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$KVER.tar.xz" \
+      -o "$SRC/linux-$KVER.tar.xz"
+  tar -C "$SRC" -xf "$SRC/linux-$KVER.tar.xz"
+fi
+
+log "Installing oscaro DTS"
+cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
+   "$K/arch/arm64/boot/dts/qcom/"
+QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
+grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
+  printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
+
+log "Configuring kernel (defconfig + oscaro fragment)"
+make -C "$K" "${MAKE_ARGS[@]}" defconfig
+"$K/scripts/kconfig/merge_config.sh" -m -O "$K" "$K/.config" \
+  "$REPO/config/oscaro-m1.fragment"
+make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
+
+log "Building kernel Image + DTB (-j$JOBS)"
+make -C "$K" "${MAKE_ARGS[@]}" -j"$JOBS" Image \
+  qcom/sm6375-oneplus-nord-ce2-lite.dtb
+
+log "Building static arm64 busybox for initramfs"
+BB_VER="1.37.0"
+if [ ! -x "$SRC/busybox-$BB_VER/busybox" ]; then
+  [ -f "$SRC/busybox-$BB_VER.tar.bz2" ] || \
+    curl -fL "https://busybox.net/downloads/busybox-$BB_VER.tar.bz2" \
+      -o "$SRC/busybox-$BB_VER.tar.bz2"
+  tar -C "$SRC" -xf "$SRC/busybox-$BB_VER.tar.bz2"
+  make -C "$SRC/busybox-$BB_VER" defconfig >/dev/null
+  sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
+    "$SRC/busybox-$BB_VER/.config"
+  if [ "$(uname -m)" = "aarch64" ]; then
+    make -C "$SRC/busybox-$BB_VER" -j"$JOBS"
+  else
+    make -C "$SRC/busybox-$BB_VER" -j"$JOBS" \
+      CROSS_COMPILE=aarch64-linux-gnu-
+  fi
+fi
+file "$SRC/busybox-$BB_VER/busybox"
+
+log "Assembling initramfs"
+ROOT="$SRC/initramfs-root"
+rm -rf "$ROOT"
+mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,root} "$ROOT/var/run"
+cp "$SRC/busybox-$BB_VER/busybox" "$ROOT/bin/busybox"
+cp "$REPO/initramfs/init" "$ROOT/init"
+chmod +x "$ROOT/init" "$ROOT/bin/busybox"
+for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln \
+         lsmod insmod modprobe mdev setsid cttyhack telnetd udhcpd httpd nc ping \
+         ps kill reboot poweroff vi grep sed awk head tail wc df du free top \
+         lsusb hexdump dd tar gzip find xargs basename dirname readlink env \
+         printenv true false yes seq date hostname id clear stty getty chroot \
+         switch_root sync halt; do
+  ln -sf busybox "$ROOT/bin/$a"
+done
+printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"
+printf 'root:x:0:\n' > "$ROOT/etc/group"
+(cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
+  > "$OUT/initramfs-$VER.cpio.gz")
+
+log "Packaging boot images (header v3)"
+VROOT="$SRC/vendor-ramdisk"
+rm -rf "$VROOT"; mkdir -p "$VROOT"
+printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
+(cd "$VROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
+  > "$SRC/vendor-ramdisk.cpio.gz")
+
+cp "$K/arch/arm64/boot/Image" "$OUT/Image-$VER"
+cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
+   "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
+cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
+cp "$REPO/config/oscaro-m1.fragment" "$OUT/"
+cp "$REPO/docs/README-TEST.md" "$REPO/docs/PORTING.md" "$OUT/"
+
+CMDLINE="console=tty0 console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a84000 loglevel=8 ignore_loglevel printk.devkmsg=on rdinit=/init androidboot.hardware=qcom androidboot.usbcontroller=4e00000.dwc3"
+python3 "$REPO/scripts/mkbootimg_oscaro.py" boot \
+  --kernel "$OUT/Image-$VER" --ramdisk "$OUT/initramfs-$VER.cpio.gz" \
+  --cmdline "$CMDLINE" -o "$OUT/boot-oscaro-m1-$VER.img"
+python3 "$REPO/scripts/mkbootimg_oscaro.py" vendor \
+  --ramdisk "$SRC/vendor-ramdisk.cpio.gz" \
+  --dtb "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
+  --cmdline "" -o "$OUT/vendor_boot-oscaro-m1-$VER.img"
+python3 "$REPO/scripts/mkbootimg_oscaro.py" verify \
+  "$OUT/boot-oscaro-m1-$VER.img" "$OUT/vendor_boot-oscaro-m1-$VER.img"
+dtc -I dtb -O dts -o /dev/null "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
+  && echo "dtc round-trip OK"
+
+(cd "$OUT" && sha256sum * > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. Test on the INACTIVE slot only — see docs/README-TEST.md"

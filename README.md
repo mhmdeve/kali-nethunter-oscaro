@@ -28,14 +28,27 @@ Nothing here is device-proven until a test result says so. See
 - `dts/` — oscaro board device tree for mainline SM6375
 - `config/` — kernel config fragment for the M1 build
 - `initramfs/` — M1 init (USB gadget network + serial console)
-- `scripts/` — initramfs and boot-image packaging
-  (run as `bash scripts/build-initramfs.sh`,
-  `python3 scripts/mkbootimg_oscaro.py`)
+- `scripts/` — `setup-and-build.sh` (tools + full native build),
+  initramfs and boot-image packaging
 - `docs/` — porting notes and test guide
 
 The full mainline kernel tree is not vendored here; this repo tracks the
 oscaro-specific DTS, config, packaging and notes on top of upstream
 Linux and the same-SoC rhodep NetHunter Pro reference work.
+
+## Build it yourself (native Linux)
+
+```bash
+git clone https://github.com/mhmdeve/kali-nethunter-oscaro.git
+cd kali-nethunter-oscaro
+bash scripts/setup-and-build.sh
+```
+
+That installs the build tools (apt/dnf/pacman), downloads Linux 7.2,
+applies the oscaro DTS + config fragment, builds the kernel, a static
+arm64 busybox initramfs, and packages verified header-v3
+`boot`/`vendor_boot` images into `out/` with sha256sums.
+Options: `--skip-setup`, `--setup-only`, `--jobs N`, `--clean`.
 
 ## Warning
 
