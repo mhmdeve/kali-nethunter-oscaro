@@ -41,8 +41,11 @@ Work in progress. Milestones:
   not control charging yet), GPU probe returned 0, simpledrm fb0
   registered; UFS controller enable failed (-EIO, PHY fallback
   config + missing supply warnings); screen white → black with LCD
-  on (console not persistent). M2.1 (white-screen bisect + UFS
-  supplies/PHY) in progress. See `docs/README-TEST-M2.md`.
+  on (console not persistent). M2.1 **built** (white-screen bisect: GPU/GMU/dispcc
+  nodes disabled + DRM_MSM off, restore M1.4 simplefb +
+  consoleblank=0; UFS PHY sc7280 qmp-v4 cfg matching stock yupik
+  v4, exact stock vcc/vccq2 voltage+current, opp table) — device
+  test pending. See `docs/README-TEST-M2.1.md`.
 - **M3:** Wi-Fi/Bluetooth, battery, safe charging.
 - **M4:** Kali rootfs, Phosh, NetHunter tools, injection testing.
 - **M5:** audio and modem last. Camera/fingerprint may never work.

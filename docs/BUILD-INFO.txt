@@ -1,15 +1,15 @@
-M2 (flashed on device 2026-12-23)
-kernel: mainline 7.2.0-oscaro-m2 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
-config: config/oscaro-m2.config (full final .config)
+M2.1 (built 2026-12-23, device test pending)
+kernel: mainline 7.2.0-oscaro-m2.1 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
+config: config/oscaro-m2.1.config (full final .config)
 compiler: clang 23 LLVM=1, warnings: 0
-dts: dts/sm6375-oneplus-nord-ce2-lite.dts (M2: UFS+PHY, SD, BQ27541, GPU/GMU, dispcc, touch/charger nodes, consoleblank=0)
+dts: dts/sm6375-oneplus-nord-ce2-lite.dts (M2.1: GPU/GMU/dispcc disabled + DRM_MSM off white-screen bisect; UFS PHY sc7280 qmp-v4 cfg, exact stock supplies, opp table; SD/BQ27541 kept)
 boot/vendor_boot header v3 parse-back OK; flash variant: dtbo_a ERASED + vbmeta-disabled on vbmeta_a (neutral/stock dtbo on _a breaks ABL boot)
 sha256 (test package images, not committed):
-c516fb57ffda3b7d08934c867e1a33ef15df87b1b3f7b8ff54bae12511ed9b35  boot-oscaro-m2-7.2-oscaro-m2.img
-c2f8c8aaf1f40bd34b9d87a724d055982d76eef4e13b9f1a93be10db684deaf8  vendor_boot-oscaro-m2-7.2-oscaro-m2.img
-ea315f85add93741fe3d5792523f5e8b5f243c0724ac0030d738311b231be892  Image-7.2-oscaro-m2
-a162f10936b068bda1bf6df858fdedc09579b5330db21fcc523cb447d5adc747  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m2.dtb
-af72c6e862def873b325b690703711cd5815d33e2dbb32e8a7cda9c9d6458250  initramfs-7.2-oscaro-m2.cpio.gz
+aa901ca79638cf3193c2bac59678409374a1a938979671e4bc6d7a9041e8f937  boot-oscaro-m2.1-7.2-oscaro-m2.1.img
+3ba5d367da83239e9768e7c14af1442fc42cd25a401b0f87695b0f6173d20bca  vendor_boot-oscaro-m2.1-7.2-oscaro-m2.1.img
+a46f251b898a63e6d82aae3bfd9cc0a73254ae191987e8bc0af9e02a9afa6716  Image-7.2-oscaro-m2.1
+513c80dc426aa833233fef07f50579f4fcffb5b0c3350d2d8facb2c59cd984f2  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m2.1.dtb
+5b2c6e65a98c7c35473933a52ee99ec34c09f38f230948ea0836f9de9147f135  initramfs-7.2-oscaro-m2.1.cpio.gz
 device results: M1.4 BOOTED (ping/telnet 172.16.42.1, Tux console then blanked, dmesg 2729 lines);
 M2: SD mmcblk0 7.38GiB works, bq27541-0 battery 12%/3.75V, GPU probe 0, simpledrm fb0;
-UFS enable -EIO failed; screen white -> black, LCD on. M2.1 in progress.
+UFS enable -EIO failed; screen white -> black, LCD on. M2.1 built, test pending (UFS link + white-screen cause unproven).

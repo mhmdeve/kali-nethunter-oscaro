@@ -10,18 +10,18 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
-echo "OSCARO M2 init reached" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M2.1 init reached" > /dev/pmsg0 2>/dev/null
 dmesg > /dev/pmsg0 2>/dev/null
-echo "OSCARO M2 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M2.1 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
 # Pet hardware watchdog so a healthy init is not reset
 if [ -e /dev/watchdog ]; then
   ( while true; do echo V > /dev/watchdog 2>/dev/null; sleep 5; done ) &
-  echo "OSCARO M2 watchdog petting started"
+  echo "OSCARO M2.1 watchdog petting started"
 fi
 
 echo ""
 echo "=================================================="
-echo "OSCARO M2 INITRAMFS BOOTED"
+echo "OSCARO M2.1 INITRAMFS BOOTED"
 echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
 echo "=================================================="
 uname -a
@@ -38,7 +38,7 @@ if [ -d /sys/kernel/config/usb_gadget ]; then
   echo 0x18d1 > $G/idVendor
   echo 0x4ee7 > $G/idProduct
   mkdir -p $G/strings/0x409
-  echo "oscaro-m2" > $G/strings/0x409/serialnumber
+  echo "oscaro-m2.1" > $G/strings/0x409/serialnumber
   echo "OnePlus" > $G/strings/0x409/manufacturer
   echo "OSCARO M1" > $G/strings/0x409/product
   mkdir -p $G/configs/c.1/strings/0x409
@@ -94,14 +94,14 @@ touch /var/lib/misc/udhcpd.leases
 udhcpd /etc/udhcpd.conf 2>/dev/null && echo "OSCARO M1 udhcpd started"
 
 
-echo "=== OSCARO M2 feature dump ==="
+echo "=== OSCARO M2.1 feature dump ==="
 cat /proc/partitions
-ls /sys/class/power_supply/ 2>/dev/null
+ls /sys/class/power_supply/ 2>/dev/null; cat /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/voltage_now 2>/dev/null
 for d in /sys/class/power_supply/*; do [ -e "$d/uevent" ] && echo "-- $d" && cat "$d/uevent"; done
 ls /dev/fb* /dev/dri/* /dev/input/* 2>/dev/null
 ls /sys/bus/i2c/devices/ /sys/bus/spi/devices/ 2>/dev/null
 dmesg | grep -iE "ufshc|ufs|mmc|sdhci|bq27|adreno|msm|gpu|ilitek|touch" | tail -40
-echo "=== OSCARO M2 dump end ==="
+echo "=== OSCARO M2.1 dump end ==="
 
 # Telnet shell (no password, M1 test only, USB link only)
 telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M1 telnetd started (telnet 172.16.42.1)"
