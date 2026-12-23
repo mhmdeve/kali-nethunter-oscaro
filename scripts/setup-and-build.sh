@@ -128,7 +128,9 @@ if [ ! -x "$BB_DIR/busybox" ] || \
       printf '%s\n' "$val" >> "$BB_DIR/.config"
     fi
   done
-  "${BB_MAKE[@]}" olddefconfig </dev/null >/dev/null
+  # BusyBox has no olddefconfig target; oldconfig with empty answers
+  # accepts defaults for any symbols the sed edits exposed.
+  yes '' | "${BB_MAKE[@]}" oldconfig >/dev/null
   "${BB_MAKE[@]}" -j"$JOBS"
 fi
 file "$BB_DIR/busybox"
