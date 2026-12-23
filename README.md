@@ -121,7 +121,7 @@ Work in progress. Milestones:
   **4%** during test (charge first). Unproven: Wi-Fi scan/
   connect, monitor/injection, BT hci0, display persistence,
   charging. See `docs/README-TEST-M3.3.md`.
-  M3.4 (built, test pending): downstream-traced from OnePlusOSS
+  M3.4 (flashed, **Wi-Fi scan PROVEN 2026-12-23**): downstream-traced from OnePlusOSS
   exact branch, no experimenting — `iw` 6.9 + libnl static in
   initramfs, init auto `wlan0` up + `iw` scan dump (M3.3 scan
   was empty only because iwlist applet was absent); ath10k DMS
@@ -132,9 +132,13 @@ Work in progress. Milestones:
   committed); Bluetooth `qcom,wcn3990-pmu` pwrseq
   `swctrl-gpios=69` (gpio69 is downstream bt-sw-ctrl input, not
   enable — M3.1-M3.3 drove it wrong), exact supplies, no
-  enable-gpios. Unproven: DMS MAC, BT hci0, scan results,
-  monitor/injection, charging, display persistence. No stock
-  blobs/cal/MAC in repo. See `docs/README-TEST-M3.4.md`.
+  enable-gpios. **Device result:** `iw dev wlan0 scan` returned
+  5 networks with signal levels (SSIDs not recorded here);
+  Bluetooth still **no hci0** (`/sys/class/bluetooth` empty);
+  DMS MAC unavailable (ret=17) so invalid MAC -> random MAC
+  remains. Unproven: BT hci0, connect, monitor/injection,
+  charging, display persistence. No stock blobs/cal/MAC/SSIDs
+  in repo. See `docs/README-TEST-M3.4.md`.
 - **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner
@@ -147,7 +151,19 @@ Work in progress. Milestones:
   `scripts/write-kali-sd-rootfs.sh` writes the card on a PC).
   Charging control still none — charge in Android.
   See `docs/README-TEST-M3.md`.
-- **M4:** Kali rootfs polish, Phosh, NetHunter tools, injection testing.
+- **M4 (built, test pending):** Kali NetHunter minimal arm64
+  rootfs on SD (userdata untouched, SD erase authorized;
+  `scripts/write-kali-sd-rootfs.sh`, removable-device check),
+  systemd + ssh over USB gadget + iw/aircrack, init
+  USB+modem first then switch_root to SD. Display keepalive
+  traced from OnePlusOSS: panel ULPS/DCS backlight (no WLED),
+  `mdss_dsi0 refgen-supply=<&refgen>` — mainline has no
+  mdss/dsi consumer, so refgen was disabled ~45 s and scanout
+  died black; M4 sets `&refgen regulator-always-on` + rootfs
+  display service. No Phosh yet (no DPU/panel/touch driver;
+  fbcon Kali banner+login is the M4 milestone). Unproven:
+  display persistence, switch_root, ssh, GUI.
+  See `docs/README-TEST-M4.md`.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See
