@@ -46,3 +46,21 @@ dc351fc37dee01a1411de71a8ef032ee72b011376e0d6407f7ae0e2f910eb5cf  vendor_boot-os
 8d4f25ed2f5ad36a7cb47ec09eeff1f9b671712c58e6802d305b83d0e04fda51  Image-7.2-oscaro-m3.2
 5258a6959e1e19db307e2ae1a377b5390ff49b6f69e02a5bba4cc7624923fc6e  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.2.dtb
 3c47fbe5392e173fc378ecb46400e0f0339c78abb01eb3e3191f397d31fe3d5f  initramfs-7.2-oscaro-m3.2.cpio.gz
+
+M3.2 device-tested 2026-12-23: MODEM UP - stock modem firmware is
+split modem.mdt+modem.bXX on vfat firmware partition image/ (287
+files, wlanmdsp.mbn present), not modem.mbn. Manual copy to
+/lib/firmware/qcom/sm6375/oscaro/, firmware=qcom/sm6375/oscaro/
+modem.mdt, remoteproc start -> running, "remote processor modem
+is now up", glink/IPCRTR. No wlan0 after 10s, no hci0, PDM no
+support / pd-mapper probe 19 (no qcom,sm6375 in qcom_pd_mapper).
+M3.3 built, test pending: pd-mapper sm6375 patch (sm6350 domains,
+patches/0001-qcom-pd-mapper-sm6375.patch), DTS firmware-name
+modem.mdt, rmtfs (read-only EFS) + tqftpserv static in initramfs,
+downstream-traced from OnePlusOSS exact branch. sha256 (test
+package, not committed):
+93a11cb5ce2d1a4bcfdb1b890cfe463c444b86a682995a32952c890e06e9bf50  boot-oscaro-m3.3-7.2-oscaro-m3.3.img
+1cf1945648efe026fdc13250a3917979705a22d21890980e889fa497f4078feb  vendor_boot-oscaro-m3.3-7.2-oscaro-m3.3.img
+054b341479161ce3e0b9e3d2b614bfea70cf4fa1bfb794eec029cdf4dad09819  Image-7.2-oscaro-m3.3
+01615109206615e325ecf47747016c576980b1b9876066d01162ca98676f3110  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.3.dtb
+741c2aa6ffc141406ad128875fa916a20e26982fdf52640dc54256d380f90446  initramfs-7.2-oscaro-m3.3.cpio.gz

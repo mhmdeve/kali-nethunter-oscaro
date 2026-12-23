@@ -10,18 +10,18 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
-echo "OSCARO M3.2 init reached" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M3.3 init reached" > /dev/pmsg0 2>/dev/null
 dmesg > /dev/pmsg0 2>/dev/null
-echo "OSCARO M3.2 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
+echo "OSCARO M3.3 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
 # Pet hardware watchdog so a healthy init is not reset
 if [ -e /dev/watchdog ]; then
   ( while true; do echo V > /dev/watchdog 2>/dev/null; sleep 5; done ) &
-  echo "OSCARO M3.2 watchdog petting started"
+  echo "OSCARO M3.3 watchdog petting started"
 fi
 
 echo ""
 echo "=================================================="
-echo "OSCARO M3.2 INITRAMFS BOOTED"
+echo "OSCARO M3.3 INITRAMFS BOOTED"
 echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
 echo "=================================================="
 uname -a
@@ -45,27 +45,27 @@ if ! grep -q 'oscaro.nosdroot' /proc/cmdline; then
     if mount -t ext4 -o ro /dev/mmcblk0p1 /mnt/root 2>/dev/null; then
       if [ -f /mnt/root/etc/oscaro-rootfs ] && \
          { [ -x /mnt/root/sbin/init ] || [ -x /mnt/root/lib/systemd/systemd ]; }; then
-        echo "OSCARO M3.2 SD rootfs found, switch_root (watchdog: rootfs systemd RuntimeWatchdogSec)"
-        echo "OSCARO M3.2 switch_root to SD" > /dev/pmsg0 2>/dev/null
+        echo "OSCARO M3.3 SD rootfs found, switch_root (watchdog: rootfs systemd RuntimeWatchdogSec)"
+        echo "OSCARO M3.3 switch_root to SD" > /dev/pmsg0 2>/dev/null
         mount -o remount,rw /mnt/root
         # move virtual filesystems so systemd finds them populated
         mount --move /proc /mnt/root/proc 2>/dev/null
         mount --move /sys /mnt/root/sys 2>/dev/null
         mount --move /dev /mnt/root/dev 2>/dev/null
         exec switch_root /mnt/root /sbin/init
-        echo "OSCARO M3.2 ERROR: switch_root failed, staying in initramfs"
+        echo "OSCARO M3.3 ERROR: switch_root failed, staying in initramfs"
       else
-        echo "OSCARO M3.2 SD present but no oscaro rootfs marker/init, staying in initramfs"
+        echo "OSCARO M3.3 SD present but no oscaro rootfs marker/init, staying in initramfs"
         umount /mnt/root
       fi
     else
-      echo "OSCARO M3.2 SD mmcblk0p1 not ext4-mountable ro, staying in initramfs"
+      echo "OSCARO M3.3 SD mmcblk0p1 not ext4-mountable ro, staying in initramfs"
     fi
   else
-    echo "OSCARO M3.2 no SD card (mmcblk0p1 absent), initramfs shell"
+    echo "OSCARO M3.3 no SD card (mmcblk0p1 absent), initramfs shell"
   fi
 else
-  echo "OSCARO M3.2 oscaro.nosdroot set, skipping SD rootfs"
+  echo "OSCARO M3.3 oscaro.nosdroot set, skipping SD rootfs"
 fi
 
 # USB gadget via configfs: RNDIS (Windows/Linux) + ECM fallback is mutually
@@ -133,55 +133,71 @@ udhcpd /etc/udhcpd.conf 2>/dev/null && echo "OSCARO M1 udhcpd started"
 
 
 
-# --- M3.2: modem firmware from phone's own modem partition (ro) ---
-# Downstream blair.dtsi:2944-2956 pil_modem qcom,firmware-name="modem"
-# (PAS id 4); mainline remoteproc_mss loads modem.mbn file instead.
-# M3.1 scan failed silently (-2): all errors suppressed. M3.2: wait for
-# UFS, verbose scan log to /tmp/modem-scan.log (cat in dump + telnet).
-mkdir -p /mnt/modem /lib/firmware/qcom/sm6375/oscaro
+# --- M3.3: modem/WLAN firmware + AP daemons (downstream-traced) ---
+# Downstream flow (OnePlusOSS, Hamza-approved):
+#  pil_modem qcom,firmware-name="modem" pas-id4 (blair.dtsi:2952-2975);
+#  peripheral-loader.c:1214 loads modem.mdt + split modem.bXX from
+#  /lib/firmware (Android: modem partition mounted /vendor/firmware_mnt).
+#  icnss qcom,icnss@C800000 (blair.dtsi:3766) registers WLFW QMI lookup
+#  (icnss2/qmi.c:2914) + service-locator "wlan/fw"
+#  (icnss2/main.c:60,2161; service-locator.c SERVREG_LOC) - WLAN PD is
+#  started by modem root PD only if servreg domain list contains
+#  msm/modem/wlan_pd. Android servreg provider = pd-mapper daemon;
+#  mainline equivalent = in-kernel qcom_pd_mapper (M3.3 adds sm6375).
+#  Modem EFS via rmtfs_sharedmem client-id1 (blair.dtsi:2444-2450) +
+#  Android rmt_storage/tftp_server daemons; mainline equivalents
+#  linux-msm rmtfs/tqftpserv (static, in initramfs /usr/sbin).
+# M3.2 device: manual modem.mdt copy+start => modem up, no wlan0,
+# PDM no-support. M3.3 automates copy + daemons before modem start.
+mkdir -p /mnt/modem /lib/firmware/qcom/sm6375/oscaro /dev/disk/by-partlabel /tmp/tqftpserv
+# by-partlabel symlinks from PARTNAME (rmtfs -P storage.c:14,40-43)
+for b in /sys/class/block/sd*; do
+  pn=$(sed -n 's/^PARTNAME=//p' "$b/uevent" 2>/dev/null)
+  [ -n "$pn" ] && ln -sf "/dev/$(basename $b)" "/dev/disk/by-partlabel/$pn"
+done
+ls -l /dev/disk/by-partlabel/ 2>/dev/null | head -20
 LOG=/tmp/modem-scan.log; : > $LOG
 {
 echo "modem scan start uptime=$(cat /proc/uptime)"
 for i in $(seq 1 20); do ls /dev/sd*[0-9] >/dev/null 2>&1 && break; sleep 1; done
-ls -l /dev/sd* /dev/disk/by-partlabel/ 2>&1
-cat /proc/partitions
 for d in /dev/disk/by-partlabel/modem_a /dev/disk/by-partlabel/modem_b /dev/sd*[0-9]; do
   [ -e "$d" ] || continue
-  [ -f /lib/firmware/qcom/sm6375/oscaro/modem.mbn ] && break
-  echo "try $d"
-  blkid "$d" 2>&1
-  if mount -t vfat -o ro "$d" /mnt/modem 2>&1; then
-    echo "mounted vfat $d:"; ls -la /mnt/modem/ /mnt/modem/image/ 2>&1 | head -40
-    for f in /mnt/modem/image/modem.mbn /mnt/modem/modem.mbn /mnt/modem/image/MODEM.MBN; do
-      if [ -f "$f" ]; then
-        echo "FOUND $f"; cp "$f" /lib/firmware/qcom/sm6375/oscaro/modem.mbn
-        cp /mnt/modem/image/wlanmdsp.mbn /lib/firmware/qcom/sm6375/oscaro/ 2>&1
-        ls -lh /lib/firmware/qcom/sm6375/oscaro/
-      fi
-    done
+  [ -f /lib/firmware/qcom/sm6375/oscaro/modem.mdt ] && break
+  if mount -t vfat -o ro "$d" /mnt/modem 2>/dev/null; then
+    if [ -f /mnt/modem/image/modem.mdt ]; then
+      echo "FOUND modem.mdt on $d"
+      cp /mnt/modem/image/modem.* /lib/firmware/qcom/sm6375/oscaro/ 2>&1
+      cp /mnt/modem/image/wlanmdsp.mbn /lib/firmware/qcom/sm6375/oscaro/ 2>&1
+      cp -r /mnt/modem/image/modem_pr /lib/firmware/qcom/sm6375/oscaro/ 2>&1
+      ls /lib/firmware/qcom/sm6375/oscaro/ | wc -l
+    fi
     umount /mnt/modem
-  else
-    echo "mount vfat failed $d"
   fi
 done
-echo "modem scan end, firmware:"; ls -lh /lib/firmware/qcom/sm6375/oscaro/ 2>&1
+echo "modem scan end:"; ls -lh /lib/firmware/qcom/sm6375/oscaro/modem.mdt /lib/firmware/qcom/sm6375/oscaro/wlanmdsp.mbn 2>&1
 } >> $LOG 2>&1
 cat $LOG
+# AP daemons BEFORE modem start (Android order: rmt_storage/tftp_server
+# up, then PIL modem). rmtfs -r = EFS read-only first test (no writes to
+# modemst/fsg), -P raw partitions via by-partlabel, -s syncs/starts mss.
+if [ -f /lib/firmware/qcom/sm6375/oscaro/modem.mdt ]; then
+  /usr/sbin/tqftpserv > /tmp/tqftpserv.log 2>&1 &
+  echo "OSCARO M3.3 tqftpserv started pid $!"
+  /usr/sbin/rmtfs -r -P -s -v > /tmp/rmtfs.log 2>&1 &
+  echo "OSCARO M3.3 rmtfs started pid $! (starts modem via -s)"
+  sleep 8
+  cat /tmp/rmtfs.log /tmp/tqftpserv.log 2>/dev/null | tail -30
+else
+  echo "OSCARO M3.3 modem.mdt NOT found, daemons/modem not started (see $LOG)"
+fi
 for r in /sys/class/remoteproc/remoteproc*; do
-  [ -e "$r/name" ] && echo "rproc $r name=$(cat $r/name) state=$(cat $r/state 2>/dev/null)"
-  if [ "$(cat $r/name 2>/dev/null)" = "modem" ] && [ "$(cat $r/state 2>/dev/null)" != "running" ]; then
-    if [ -f /lib/firmware/qcom/sm6375/oscaro/modem.mbn ]; then
-      echo start > "$r/state" 2>&1 && echo "OSCARO M3.2 modem remoteproc start requested"
-    else
-      echo "OSCARO M3.2 modem.mbn NOT found, not starting remoteproc (see $LOG)"
-    fi
-  fi
+  [ -e "$r/name" ] && echo "rproc $r name=$(cat $r/name) state=$(cat $r/state 2>/dev/null) fw=$(cat $r/firmware 2>/dev/null)"
 done
-sleep 3
+sleep 5
 ls /sys/class/net/ /sys/class/bluetooth/ 2>/dev/null
-dmesg | grep -iE "remoteproc|wlfw|ath10k|hci|qca" | tail -40
+dmesg | grep -iE "remoteproc|wlfw|ath10k|hci|qca|PDM" | tail -40
 
-echo "=== OSCARO M3.2 feature dump ==="
+echo "=== OSCARO M3.3 feature dump ==="
 cat /proc/partitions
 ls /sys/class/power_supply/ 2>/dev/null; cat /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/voltage_now 2>/dev/null
 for d in /sys/class/power_supply/*; do [ -e "$d/uevent" ] && echo "-- $d" && cat "$d/uevent"; done
@@ -196,7 +212,7 @@ cat /sys/kernel/debug/devices_deferred 2>/dev/null; mount -t debugfs debugfs /sy
 ip link 2>/dev/null || ifconfig -a
 dmesg | grep -iE "ath10k|wcn3990|hci|bluetooth|qca|firmware" | tail -40
 dmesg | grep -iE "ufshc|ufs|mmc|sdhci|bq27|adreno|msm|gpu|ilitek|touch" | tail -40
-echo "=== OSCARO M3.2 dump end ==="
+echo "=== OSCARO M3.3 dump end ==="
 
 # --- M3 display persistence: fbcon blanking / simpledrm clear fix ---
 # M1.4/M2.1: console text visible then gone, backlight on, dark screen.
@@ -217,10 +233,10 @@ echo -1 > /sys/module/kernel/parameters/consoleblank 2>/dev/null || true
 ( while true; do
     echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
     printf '\033[9;0]' > /dev/tty0 2>/dev/null
-    echo "OSCARO M3.2 alive $(cat /proc/uptime 2>/dev/null) batt=$(cat /sys/class/power_supply/bq27541-0/capacity 2>/dev/null)% telnet 172.16.42.1" > /dev/tty0 2>/dev/null
+    echo "OSCARO M3.3 alive $(cat /proc/uptime 2>/dev/null) batt=$(cat /sys/class/power_supply/bq27541-0/capacity 2>/dev/null)% telnet 172.16.42.1" > /dev/tty0 2>/dev/null
     sleep 15
   done ) &
-echo "OSCARO M3.2 display unblank loop started"
+echo "OSCARO M3.3 display unblank loop started"
 
 # Telnet shell (no password, M1 test only, USB link only)
 telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M1 telnetd started (telnet 172.16.42.1)"

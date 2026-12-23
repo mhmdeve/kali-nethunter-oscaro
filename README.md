@@ -70,13 +70,46 @@ Work in progress. Milestones:
   powered up but `modem.mbn` load failed **-2** (init scan missed,
   errors suppressed); **input proven**: `pm8941_pwrkey`, resin,
   `gpio-keys` (event0–2). See `docs/README-TEST-M3.1.md`.
-  M3.2 (built, test pending): simplefb clocks reverted to exact
-  M3 set (logs visible), dispcc node disabled again (downstream
-  `blair.dtsi:1230-1242` shows our node had wrong clock parents +
-  no vdd supply; staged until DSI PHY clocks + vdd adaptation);
-  verbose modem scan (`/tmp/modem-scan.log`, by-partlabel
-  modem_a/b first, remoteproc started only if modem.mbn copied).
+  M3.2 (flashed, device results 2026-12-23): simplefb clocks
+  reverted to exact M3 set (logs visible), dispcc node disabled
+  again (downstream `blair.dtsi:1230-1242` shows our node had
+  wrong clock parents + no vdd supply; staged until DSI PHY
+  clocks + vdd adaptation); verbose modem scan found the stock
+  modem firmware is split `modem.mdt` + `modem.bXX` on the vfat
+  firmware partition (`image/`, 287 files incl. `wlanmdsp.mbn`),
+  not `modem.mbn`. **MODEM UP, device-proven**: manual copy to
+  `/lib/firmware/qcom/sm6375/oscaro/`, firmware path set to
+  `qcom/sm6375/oscaro/modem.mdt`, remoteproc start →
+  `remote processor modem is now up`, state `running`,
+  glink/IPCRTR probed. Still **no wlan0** after 10 s (only
+  lo/usb0), no hci0: `PDM: no support for the platform,
+  userspace daemon might be required`, pd-mapper probe 19 —
+  mainline `qcom_pd_mapper` had no `qcom,sm6375` entry, so the
+  WLAN protection domain / WLFW QMI service never came up.
   See `docs/README-TEST-M3.2.md`.
+  M3.3 (built, test pending): downstream-traced fix, no
+  trial-and-error daemons — OnePlusOSS exact branch
+  (`oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g`): pil_modem
+  `qcom,firmware-name="modem"` pas-id 4 (`blair.dtsi:2952-2975`),
+  peripheral-loader loads `<name>.mdt` + split `.bXX`, so DTS
+  firmware-name is now `modem.mdt`; icnss supplies
+  L2E/L16A/L2A/L21A/L23A+S5A (`blair.dtsi:3766-3805`, ours
+  matched), WLAN PD started by modem root PD via servreg —
+  Android provider is pd-mapper, mainline equivalent is
+  in-kernel `qcom_pd_mapper`, patched with an sm6375 entry
+  reusing sm6350 domains incl. `msm/modem/wlan_pd`
+  (`patches/0001-qcom-pd-mapper-sm6375.patch`, text patch in
+  repo); modem EFS via `qcom,rmtfs_sharedmem` client-id 1
+  (`blair.dtsi:2444-2450`) served by linux-msm `rmtfs`
+  (read-only EFS first test, no modemst writes) + `tqftpserv`
+  (mainline equivalent of Android `tftp_server`), both static
+  aarch64 in initramfs `/usr/sbin` (binaries **not in repo**).
+  Init order follows Android: copy `modem.*` + `wlanmdsp.mbn`
+  from the phone's own modem vfat (found by `image/modem.mdt`,
+  read-only, never committed), by-partlabel symlinks,
+  tqftpserv + rmtfs, rmtfs starts modem. Unproven: WLFW/wlan0,
+  BT hci0, display persistence, monitor/injection, charging.
+  See `docs/README-TEST-M3.3.md`.
 - **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner

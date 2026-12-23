@@ -603,9 +603,13 @@
  * firmware; without mss running, wifi probe succeeds silently and no
  * wlan0 ever appears (M3 device result). Driver Q6V5_MSS was =m in M3
  * (initramfs has no modules) and node was disabled: both fixed.
- * firmware-name file is stock modem.mbn, NOT in zip/repo: init copies
- * it from the phone's own modem partition (read-only) at boot. */
+ * M3.3: downstream pil_modem qcom,firmware-name="modem"
+ * (OnePlusOSS blair.dtsi:2964, pas-id 4); peripheral-loader.c:1214
+ * loads "<name>.mdt" + split .bXX segments - stock partition has
+ * modem.mdt/b00..b34, NO modem.mbn (M3.2 device scan). Mainline MDT
+ * loader same split format. Stock blobs NOT in zip/repo: init copies
+ * modem.*+wlanmdsp.mbn from phone's own modem vfat partition (ro). */
 &remoteproc_mss {
-	firmware-name = "qcom/sm6375/oscaro/modem.mbn";
+	firmware-name = "qcom/sm6375/oscaro/modem.mdt";
 	status = "okay";
 };
