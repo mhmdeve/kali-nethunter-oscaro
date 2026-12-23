@@ -222,7 +222,21 @@ Work in progress. Milestones:
   minimal rootfs; SSID/password not recorded here).
   See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
   BT hci0, monitor/injection, audio, modem data.
-- **M5.1 (built, test pending):** M5 device white screen:
+- **M5.2 (built, test pending):** M5.1 device: card0=simpledrm
+  only, white then black, DSI PLL lock failed status=0,
+  msm_dsi vdda dummy regulator, adreno no OPP table, adev
+  bind -19, no card0-DSI-1. OnePlusOSS-traced fixes
+  (file:line in `docs/README-TEST-M5.2.md`): GPU OPP table
+  + clocks + qfprom speed_bin (blair.dtsi:3441-3520,
+  holi-gpu.dtsi:12-39), A619_holi GMU-less wrapper
+  (`patches/0002-a6xx-sm6375-gmu-wrapper.patch`, note only),
+  DSI vdda-supply=pm6125_l4 (blair-sde.dtsi:4), dispcc
+  parent GCC_DISP_GPLL0_DIV (blair.dtsi:1238-1245).
+  Userdata not reflashed, no Kali rootfs in zip.
+  Unproven: PLL lock, panel variant, bias, PPS/DSC,
+  GPU fw, touch protocol, Phosh. Rollback M4.3.
+  See `docs/README-TEST-M5.2.md`.
+- **M5.1 (device-tested 2026-12-23):** M5 device white screen:
   disp_cc_sleep_clk EBUSY probe -16, mdss deferred -110,
   no /dev/dri, touch probe ok irq149. Root cause:
   mainline dispcc-sm6375 sleep/xo branch clocks missing

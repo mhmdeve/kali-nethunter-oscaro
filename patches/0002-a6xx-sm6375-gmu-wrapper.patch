@@ -1,0 +1,4 @@
+drm/msm/a6xx: SM6375 A619_holi use GMU wrapper funcs
+OnePlusOSS holi-gpu.dtsi:13 compatible adreno-gpu-a619-holi,
+:17 gmu_wrapper reg, no GMU firmware. Drop a619_gmu.bin,
+use a6xx_gmuwrapper_funcs (rhodep same route).
