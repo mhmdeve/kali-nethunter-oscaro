@@ -30,7 +30,6 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/linux-event-codes.h>
-#include <dt-bindings/clock/qcom,sm6375-dispcc.h>
 #include "sm6375.dtsi"
 #include "pm6125.dtsi"
 /* Stock 3000 DTB: pmk8350 reg=<6 0> (SID6, as pdx225); SID0 collides pm6125@0 */
@@ -62,15 +61,14 @@
 			height = <2412>;
 			stride = <(1080 * 4)>;
 			format = "a8r8g8b8";
+			/* M3.2: exact M3 clock set (logs visible). M3.1 dispcc
+			 * claims deferred framebuffer forever (supplier
+			 * 5f00000.clock-controller not ready, SM_DISPCC_6375=y
+			 * already) -> white splash, no logs, then black. */
 			clocks = <&gcc GCC_DISP_AHB_CLK>,
 				 <&gcc GCC_DISP_HF_AXI_CLK>,
 				 <&gcc GCC_DISP_THROTTLE_CORE_CLK>,
-				 <&gcc GCC_DISP_GPLL0_DIV_CLK_SRC>,
-				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
-				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
-				 <&dispcc DISP_CC_MDSS_PCLK0_CLK>,
-				 <&dispcc DISP_CC_MDSS_BYTE0_CLK>,
-				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
+				 <&gcc GCC_DISP_GPLL0_DIV_CLK_SRC>;
 		};
 	};
 
@@ -552,7 +550,7 @@
 		#clock-cells = <1>;
 		#reset-cells = <1>;
 		#power-domain-cells = <1>;
-		status = "okay"; /* M3.1: dispcc alone on, simplefb claims MDSS clocks */
+		status = "disabled"; /* M3.2: dispcc probe never completed on device (M3.1 deferred fb); staged until DSI PHY clocks exist */
 	};
 };
 

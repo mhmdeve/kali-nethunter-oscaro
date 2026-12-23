@@ -34,3 +34,15 @@ e19938f09df344768a1648e40f5b6294a3ae5be8e7a987e8cc37d7d9cdc96cc1  boot-oscaro-m3
 3a126cb0043da2f039e563355e681a110c07f99f36a52b195a8dd26a50c3b8df  Image-7.2-oscaro-m3.1
 dca331122d2bfb2a56738221ea4f8b7fd3b48e7d531333e3aa20ef463911d1c7  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.1.dtb
 0473447a545df7adb2b730d3224ae3f9f39a781d3b5af3ab79f8d7b34ef1d4b6  initramfs-7.2-oscaro-m3.1.cpio.gz
+M3.1 device-tested 2026-12-23: white screen, no boot logs, then black;
+deferred 85200000.framebuffer supplier 5f00000.clock-controller (dispcc)
+not ready; modem remoteproc0 powering up, modem.mbn load failed -2;
+input proven pm8941_pwrkey/resin/gpio-keys event0-2.
+M3.2 built, test pending: revert dispcc claim (simplefb clocks back to
+exact M3 set, dispcc disabled), verbose modem scan /tmp/modem-scan.log.
+sha256 (test package, not committed):
+d773d2ed9d4994b1bd7989d6cc0dce0b48570c56426b612bc1e7fd1b347e30da  boot-oscaro-m3.2-7.2-oscaro-m3.2.img
+dc351fc37dee01a1411de71a8ef032ee72b011376e0d6407f7ae0e2f910eb5cf  vendor_boot-oscaro-m3.2-7.2-oscaro-m3.2.img
+8d4f25ed2f5ad36a7cb47ec09eeff1f9b671712c58e6802d305b83d0e04fda51  Image-7.2-oscaro-m3.2
+5258a6959e1e19db307e2ae1a377b5390ff49b6f69e02a5bba4cc7624923fc6e  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.2.dtb
+3c47fbe5392e173fc378ecb46400e0f0339c78abb01eb3e3191f397d31fe3d5f  initramfs-7.2-oscaro-m3.2.cpio.gz

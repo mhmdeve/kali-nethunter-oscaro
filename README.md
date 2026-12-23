@@ -57,14 +57,26 @@ Work in progress. Milestones:
   `CONFIG_QCOM_Q6V5_MSS=m`, initramfs has no modules), Bluetooth
   stack up but **no HCI device**, regulatory.db missing, backlight
   dir empty, battery 9%, screen text then black.
-  M3.1 (built, test pending): modem remoteproc node okay +
-  `CONFIG_QCOM_Q6V5_MSS=y`, BT enable gpio69 (`bt-sw-ctrl-gpio`,
-  from downstream) + vddch1, Wi-Fi/BT firmware embedded in
-  initramfs (linux-firmware/wireless-regdb, redistributable —
-  **not in this repo**; stock modem.mbn copied read-only from the
-  phone's own modem partition at boot, never committed), dispcc
-  enabled alone as display test (GPU/GMU stay off, simplefb claims
-  DISP_CC clocks). See `docs/README-TEST-M3.1.md`.
+  M3.1 (flashed, device results 2026-12-23): modem remoteproc node
+  okay + `CONFIG_QCOM_Q6V5_MSS=y`, BT enable gpio69
+  (`bt-sw-ctrl-gpio`, from downstream) + vddch1, Wi-Fi/BT firmware
+  embedded in initramfs (linux-firmware/wireless-regdb,
+  redistributable — **not in this repo**; stock modem.mbn copied
+  read-only from the phone's own modem partition at boot, never
+  committed), dispcc enabled alone as display test. Results:
+  **white screen, no boot logs, then black** — deferred probe
+  `85200000.framebuffer` supplier `5f00000.clock-controller`
+  (dispcc) not ready, so simplefb never bound; modem remoteproc0
+  powered up but `modem.mbn` load failed **-2** (init scan missed,
+  errors suppressed); **input proven**: `pm8941_pwrkey`, resin,
+  `gpio-keys` (event0–2). See `docs/README-TEST-M3.1.md`.
+  M3.2 (built, test pending): simplefb clocks reverted to exact
+  M3 set (logs visible), dispcc node disabled again (downstream
+  `blair.dtsi:1230-1242` shows our node had wrong clock parents +
+  no vdd supply; staged until DSI PHY clocks + vdd adaptation);
+  verbose modem scan (`/tmp/modem-scan.log`, by-partlabel
+  modem_a/b first, remoteproc started only if modem.mbn copied).
+  See `docs/README-TEST-M3.2.md`.
 - **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner
