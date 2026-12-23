@@ -9,6 +9,16 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 ## Status
 
+- **M5.10 (built 2026-12-23, test pending):** phoc direct,
+  no gnome-session (boot only, no Kali tar). M5.9 device:
+  full-width pink flash, phosh wrapper exits SUCCESS 5.5s,
+  renderD128 present. Root cause: gnome-session missing in
+  rootfs, phosh-session -E fails, phoc exits clean. GPU
+  verified disabled in shipped DTB; renderD128 is msm DRM
+  render node from DPU-only device. Fix: dbus-run-session
+  phoc -E /usr/libexec/phosh foreground, WLR_DRM_DEVICES=
+  card1 only, exit rc logged, Restart=always. Rollback M5.9.
+  See `docs/README-TEST-M5.10.md`.
 - **M5.9 (built 2026-12-23, test pending):** DSC soft-slice +
   phosh override verify (boot only, no Kali tar). M5.8 device:
   GPU off no reboot, squeezed narrow, plane 1080x2412 XR24
