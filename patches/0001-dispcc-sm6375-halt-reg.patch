@@ -1,0 +1,10 @@
+--- a/drivers/clk/qcom/dispcc-sm6375.c
++++ b/drivers/clk/qcom/dispcc-sm6375.c
+@@ disp_cc_sleep_clk
+ static struct clk_branch disp_cc_sleep_clk = {
++	.halt_reg = 0x5004,
+ 	.halt_check = BRANCH_HALT,
+@@ disp_cc_xo_clk
+ static struct clk_branch disp_cc_xo_clk = {
++	.halt_reg = 0x5008,
+ 	.halt_check = BRANCH_HALT,

@@ -169,3 +169,16 @@ sha256 (test package, not committed):
 eb4a1b0c2d20ff89de1b353485c13650ca131f6aa451d9d880db471fb846a698  boot-oscaro-m5-7.2-oscaro-m5.img
 351515b622e293b2b573ebed502bed3cbd172162983bf7893a7575ce01c8d8ad  vendor_boot-oscaro-m5-7.2-oscaro-m5.img
 9cb919c22313e35c82defd88645da544ccb9d4704f0227c812b568a22ba52c04  initramfs-7.2-oscaro-m5.cpio.gz
+
+M5 device-tested 2026-12-23: white screen. dmesg:
+disp_cc-sm6375 5f00000 error -EBUSY failed register
+clk disp_cc_sleep_clk, probe -16; msm-mdss deferred
+probe timeout -110; no /dev/dri; touch probe ok irq149.
+M5.1 built, test pending: dispcc-sm6375 halt_reg fix
+(sleep 0x5004, xo 0x5008; patch in patches/), simplefb
+fallback re-enabled. Kernel build log 0 warnings.
+No Kali rootfs/firmware/binaries in repo or zip.
+sha256 (test package, not committed):
+4d3d5f1fd5cd04ebf225223fa6b50102463bca375735c1a3f385df5ba7845fef  boot-oscaro-m5.1-7.2-oscaro-m5.1.img
+e8efc2ff9f77e758667af8a4edc3927aee99c967921d5bc4905d51baa839e668  vendor_boot-oscaro-m5.1-7.2-oscaro-m5.1.img
+9cb919c22313e35c82defd88645da544ccb9d4704f0227c812b568a22ba52c04  initramfs-7.2-oscaro-m5.1.cpio.gz

@@ -222,7 +222,19 @@ Work in progress. Milestones:
   minimal rootfs; SSID/password not recorded here).
   See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
   BT hci0, monitor/injection, audio, modem data.
-- **M5 (built, partial, test pending):** GUI/panel/touch/GPU
+- **M5.1 (built, test pending):** M5 device white screen:
+  disp_cc_sleep_clk EBUSY probe -16, mdss deferred -110,
+  no /dev/dri, touch probe ok irq149. Root cause:
+  mainline dispcc-sm6375 sleep/xo branch clocks missing
+  `.halt_reg` (0x5004/0x5008) — halt check read offset 0,
+  status stuck, critical-clk enable -EBUSY, dispcc probe
+  died. Fix in `patches/0001-dispcc-sm6375-halt-reg.patch`;
+  simplefb re-enabled as fallback if mdss fails (msm
+  removes on takeover). Userdata not reflashed, no Kali
+  rootfs in zip. Unproven: panel variant, mdss irq, bias,
+  PPS/DSC, GPU fw, touch protocol, Phosh. Rollback M4.3.
+  See `docs/README-TEST-M5.1.md`.
+- **M5 (built, partial, device white screen):** GUI/panel/touch/GPU
   attempt, honest partial — DRM_MSM DPU/DSI + new
   panel-ilitek-ili7807s driver (OnePlusOSS panel dtsi
   verbatim DCS/DSC, `patches/m5/`), mdss/dsi/phy/dispcc
