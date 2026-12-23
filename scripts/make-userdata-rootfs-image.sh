@@ -22,6 +22,13 @@ tar -xzf "$TAR" -C "$TMP"
 # Fix 2770 traverse bug from M4 tar (all overlay dirs, not just top 3)
 find "$TMP" -type d -perm -2000 -exec chmod g-s {} + 2>/dev/null || true
 chmod 755 "$TMP" "$TMP/etc" "$TMP/usr"
+# proot chroot leaves etc/ld.so.preload mode 000; mke2fs -d populate_fs
+# then dies "Permission denied while opening ld.so.preload". It is a
+# build-host artifact, never ship it. Also make every staged file
+# owner-readable/writable so no other 000 file breaks populate_fs.
+rm -f "$TMP/etc/ld.so.preload"
+find "$TMP" -type f ! -perm -u+rw -exec chmod u+rw {} + 2>/dev/null || true
+find "$TMP" -type d ! -perm -u+rwx -exec chmod u+rwx {} + 2>/dev/null || true
 printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime 0 1\n' > "$TMP/etc/fstab"
 echo "Building $OUT ($SIZE ext4, 4K blocks, NO journal, label OSCARO_ROOT) ..."
 rm -f "$OUT"
