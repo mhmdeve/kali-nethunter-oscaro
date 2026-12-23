@@ -64,3 +64,13 @@ package, not committed):
 054b341479161ce3e0b9e3d2b614bfea70cf4fa1bfb794eec029cdf4dad09819  Image-7.2-oscaro-m3.3
 01615109206615e325ecf47747016c576980b1b9876066d01162ca98676f3110  sm6375-oneplus-nord-ce2-lite-7.2-oscaro-m3.3.dtb
 741c2aa6ffc141406ad128875fa916a20e26982fdf52640dc54256d380f90446  initramfs-7.2-oscaro-m3.3.cpio.gz
+M3.3 device-tested 2026-12-23: wlan0 PROVEN. Modem auto-found on
+modem_a, modem.mdt+wlanmdsp.mbn copied, tqftpserv+rmtfs started,
+remoteproc running / modem now up. ath10k_snoc c800000.wifi
+wcn3990 hw1.0, qmi chip_id 0x150 chip_family 0x4002, firmware
+WLAN.HL.3.3.2 api 5 htt 3.104; /sys/class/net lo/usb0/wlan0,
+ip link wlan0 present. Invalid MAC -> random MAC; EEPROM
+regdomain 0x406c, country alpha2 00. Bluetooth still no hci0
+(/sys/class/bluetooth empty). Display logs visible fb0
+1080x2412 blank=0, backlight empty. Battery 4% at test.
+Scan/connect, monitor/injection, charging unproven.

@@ -87,7 +87,7 @@ Work in progress. Milestones:
   mainline `qcom_pd_mapper` had no `qcom,sm6375` entry, so the
   WLAN protection domain / WLFW QMI service never came up.
   See `docs/README-TEST-M3.2.md`.
-  M3.3 (built, test pending): downstream-traced fix, no
+  M3.3 (flashed, **wlan0 PROVEN 2026-12-23**): downstream-traced fix, no
   trial-and-error daemons — OnePlusOSS exact branch
   (`oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g`): pil_modem
   `qcom,firmware-name="modem"` pas-id 4 (`blair.dtsi:2952-2975`),
@@ -107,9 +107,20 @@ Work in progress. Milestones:
   Init order follows Android: copy `modem.*` + `wlanmdsp.mbn`
   from the phone's own modem vfat (found by `image/modem.mdt`,
   read-only, never committed), by-partlabel symlinks,
-  tqftpserv + rmtfs, rmtfs starts modem. Unproven: WLFW/wlan0,
-  BT hci0, display persistence, monitor/injection, charging.
-  See `docs/README-TEST-M3.3.md`.
+  tqftpserv + rmtfs, rmtfs starts modem. **Device result:**
+  modem auto-found on `modem_a`, copied + started automatically
+  (`remote processor modem is now up`, state `running`);
+  **ath10k WCN3990 up** (`ath10k_snoc c800000.wifi`, qmi
+  chip_id 0x150, firmware WLAN.HL.3.3.2, api 5) and **`wlan0`
+  present** in `/sys/class/net` + `ip link` (lo/usb0/wlan0).
+  Known issues: invalid MAC → random MAC chosen, EEPROM
+  regdomain 0x406c / country alpha2 `00` (fix from original
+  kernel cal/board data, no experimenting); Bluetooth still
+  **no hci0** (`/sys/class/bluetooth` empty); display logs
+  visible, fb0 1080x2412, backlight dir empty; battery read
+  **4%** during test (charge first). Unproven: Wi-Fi scan/
+  connect, monitor/injection, BT hci0, display persistence,
+  charging. See `docs/README-TEST-M3.3.md`.
 - **M3 (as built):** display persistence attempt
   (`clk_ignore_unused pd_ignore_unused fbcon=map:0`, init unblanks
   fb0, max backlight, runtime-PM autosuspend off, redraws banner
