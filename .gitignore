@@ -1,0 +1,7 @@
+out/
+*.img
+*.dtb
+Image
+*.cpio.gz
+*.tar.xz
+src/

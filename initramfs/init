@@ -1,0 +1,97 @@
+#!/bin/sh
+# OSCARO M1 initramfs init - OnePlus Nord CE 2 Lite (oscaro) mainline bring-up
+# Goal: prove mainline kernel boots, USB gadget network + serial console.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mdev -s
+mkdir -p /dev/pts /sys/kernel/config
+mount -t devpts devpts /dev/pts 2>/dev/null
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+
+echo ""
+echo "=================================================="
+echo "OSCARO M1 INITRAMFS BOOTED"
+echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
+echo "=================================================="
+uname -a
+cat /proc/cmdline
+echo "--- OSCARO M1 dmesg start ---"
+dmesg | tail -n 200
+echo "--- OSCARO M1 dmesg end ---"
+
+# USB gadget via configfs: RNDIS (Windows/Linux) + ECM fallback is mutually
+# exclusive in one config on some hosts; use RNDIS + ACM serial.
+G=/sys/kernel/config/usb_gadget/g1
+if [ -d /sys/kernel/config/usb_gadget ]; then
+  mkdir -p $G
+  echo 0x18d1 > $G/idVendor
+  echo 0x4ee7 > $G/idProduct
+  mkdir -p $G/strings/0x409
+  echo "oscaro-m1" > $G/strings/0x409/serialnumber
+  echo "OnePlus" > $G/strings/0x409/manufacturer
+  echo "OSCARO M1" > $G/strings/0x409/product
+  mkdir -p $G/configs/c.1/strings/0x409
+  echo "RNDIS+ACM" > $G/configs/c.1/strings/0x409/configuration
+  echo 500 > $G/configs/c.1/MaxPower
+  # RNDIS needs os_desc for Windows; harmless on Linux
+  echo 1 > $G/os_desc/use 2>/dev/null
+  echo 0xcd > $G/os_desc/b_vendor_code 2>/dev/null
+  echo MSFT100 > $G/os_desc/qw_sign 2>/dev/null
+  mkdir -p $G/functions/rndis.usb0
+  echo "02:00:00:00:42:01" > $G/functions/rndis.usb0/dev_addr 2>/dev/null
+  echo "02:00:00:00:42:02" > $G/functions/rndis.usb0/host_addr 2>/dev/null
+  mkdir -p $G/functions/acm.usb0
+  ln -s $G/functions/rndis.usb0 $G/configs/c.1/ 2>/dev/null
+  ln -s $G/functions/acm.usb0 $G/configs/c.1/ 2>/dev/null
+  ln -s $G/configs/c.1 $G/os_desc/ 2>/dev/null
+  UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+  if [ -n "$UDC" ]; then
+    echo "$UDC" > $G/UDC && echo "OSCARO M1 USB gadget bound to UDC $UDC"
+  else
+    echo "OSCARO M1 WARNING: no UDC found in /sys/class/udc"
+    ls -la /sys/class/udc 2>&1
+  fi
+else
+  echo "OSCARO M1 WARNING: configfs usb_gadget not available"
+fi
+
+# Network: static IP on usb0 (RNDIS/ECM gadget interface)
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  [ -e /sys/class/net/usb0 ] && break
+  sleep 1
+done
+if [ -e /sys/class/net/usb0 ]; then
+  ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up
+  echo "OSCARO M1 usb0 up: 172.16.42.1 (set PC side 172.16.42.2/24, ping 172.16.42.1, telnet 172.16.42.1)"
+  ifconfig usb0
+else
+  echo "OSCARO M1 WARNING: usb0 interface did not appear"
+  ls /sys/class/net
+fi
+ifconfig lo 127.0.0.1 up
+
+# DHCP server for the PC side (optional convenience; static also works)
+mkdir -p /var/lib/misc /var/run
+cat > /etc/udhcpd.conf <<'EOF'
+start 172.16.42.2
+end 172.16.42.10
+interface usb0
+option subnet 255.255.255.0
+option router 172.16.42.1
+EOF
+touch /var/lib/misc/udhcpd.leases
+udhcpd /etc/udhcpd.conf 2>/dev/null && echo "OSCARO M1 udhcpd started"
+
+# Telnet shell (no password, M1 test only, USB link only)
+telnetd -l /bin/sh 2>/dev/null && echo "OSCARO M1 telnetd started (telnet 172.16.42.1)"
+
+echo "OSCARO M1 READY"
+echo "Consoles: ttyGS0 (USB ACM), ttyMSM0/tty0 if present. Shell below."
+# Serial/USB console shells in background, main shell on console
+[ -e /dev/ttyGS0 ] && setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' &
+while true; do
+  setsid cttyhack sh
+  echo "OSCARO M1 shell exited, respawning in 2s"
+  sleep 2
+done
