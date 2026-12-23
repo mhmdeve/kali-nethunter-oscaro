@@ -8,10 +8,20 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null || mdev -s
 mkdir -p /dev/pts /sys/kernel/config
 mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
+mkdir -p /sys/fs/pstore
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+echo "OSCARO M1.4 init reached" > /dev/pmsg0 2>/dev/null
+dmesg > /dev/pmsg0 2>/dev/null
+echo "OSCARO M1.4 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
+# Pet hardware watchdog so a healthy init is not reset
+if [ -e /dev/watchdog ]; then
+  ( while true; do echo V > /dev/watchdog 2>/dev/null; sleep 5; done ) &
+  echo "OSCARO M1.4 watchdog petting started"
+fi
 
 echo ""
 echo "=================================================="
-echo "OSCARO M1 INITRAMFS BOOTED"
+echo "OSCARO M1.4 INITRAMFS BOOTED"
 echo "OnePlus Nord CE 2 Lite (oscaro) mainline test"
 echo "=================================================="
 uname -a

@@ -32,6 +32,8 @@
 #include <dt-bindings/input/linux-event-codes.h>
 #include "sm6375.dtsi"
 #include "pm6125.dtsi"
+/* Stock 3000 DTB: pmk8350 reg=<6 0> (SID6, as pdx225); SID0 collides pm6125@0 */
+#define PMK8350_SID 6
 #include "pmk8350.dtsi"
 #include "pmr735a.dtsi"
 
@@ -41,9 +43,13 @@
 / {
 	model = "OnePlus Nord CE 2 Lite 5G";
 	compatible = "oneplus,nord-ce2-lite", "qcom,sm6375";
+	/* ABL DTB selection IDs, from downstream holi-oscar overlays */
+	qcom,msm-id = <507 0x10000>;
+	qcom,board-id = <0x1000B 0>;
 	chassis-type = "handset";
 
 	chosen {
+		bootargs = "console=tty0 console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M initcall_debug";
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
@@ -92,6 +98,7 @@
 			console-size = <0x40000>;
 			ftrace-size = <0x100000>;
 			pmsg-size = <0x100000>;
+			devinfo-size = <0x8000>; /* exact stock 3000 ramoops split */
 			ecc-size = <0>;
 		};
 
@@ -133,26 +140,26 @@
 
 /* SD card: downstream blair-qrd vdd=L22A vdd-io=L5A cd=gpio94 active-high */
 &sdhc_2 {
-	status = "okay";
+	status = "disabled"; /* M1.2 bisection */
 	vmmc-supply = <&pm6125_l22>;
 	vqmmc-supply = <&pm6125_l5>;
 	cd-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
 };
 
 &gpi_dma0 {
-	status = "okay";
+	status = "okay"; /* M1.3: driver built-in */
 };
 
 &gpi_dma1 {
-	status = "okay";
+	status = "okay"; /* M1.3: driver built-in */
 };
 
 &qupv3_id_0 {
-	status = "okay";
+	status = "okay"; /* M1.3: driver built-in */
 };
 
 &qupv3_id_1 {
-	status = "okay";
+	status = "okay"; /* M1.3: driver built-in */
 };
 
 /* USB gadget (M1 console/network): downstream blair-usb PHY supplies
@@ -315,5 +322,31 @@
 			regulator-min-microvolt = <2700000>;
 			regulator-max-microvolt = <3544000>;
 		};
+	};
+};
+
+/* Stock 3000 reserved-memory alignment (upstream sm6375.dtsi differs):
+ * cdsp reg is 0x9b800000/0x1e00000, cdsp_secure_heap 0xa00000,
+ * adsp 0x86700000/0x2800000. Override reg in place (labels referenced). */
+&cdsp_secure_heap_mem {
+	reg = <0 0x80c00000 0 0xa00000>;
+};
+
+&pil_adsp_mem {
+	reg = <0 0x86700000 0 0x2800000>;
+};
+
+&pil_cdsp_mem {
+	reg = <0 0x9b800000 0 0x1e00000>;
+};
+
+/* Upstream sm6375.dtsi has NO watchdog node: QCOM_WDT=y never probed,
+ * bootloader watchdog unpetted. Stock: qcom,wdt@f410000, SPI 0/1. */
+&soc {
+	watchdog@f410000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0 0xf410000 0 0x1000>;
+		clocks = <&sleep_clk>;
+		interrupts = <0 0 1>; /* GIC_SPI 0, edge rising */
 	};
 };

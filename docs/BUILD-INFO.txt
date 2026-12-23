@@ -1,5 +1,11 @@
-kernel: mainline 7.2.0 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
-config: arm64 defconfig + config/oscaro-m1.fragment, trimmed non-QCOM/unused, ath10k/BT/sound/media off M1
-compiler: clang 23 LLVM=1, warnings: 0 (grep warning: kbuild.log)
-dtb: dtc clean build; round-trip 10 unique_unit_address warnings from upstream sm6375.dtsi QUP nodes
-boot header v3 verified by scripts/mkbootimg_oscaro.py parse-back
+M1.4 (device test pending)
+kernel: mainline 7.2.0-oscaro-m1.4 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
+config: config/oscaro-m1.4.config (full final .config); fragment config/oscaro-m1.fragment is the M1 base
+compiler: clang 23 LLVM=1, warnings: 0
+dts: dts/sm6375-oneplus-nord-ce2-lite.dts (M1.4: PMK8350 SID 6, watchdog@f410000, stock ramoops/reserved-memory, chosen/bootargs)
+boot/vendor_boot header v3 parse-back OK; neutral dtbo image included in test package (not in repo)
+sha256 (test package images, not committed):
+27309fc1661ce19addda52669ee8c9d5deaf1e4ab10f1b1abe284609d22c9471  boot-oscaro-m1.4-7.2-oscaro-m1.4.img
+8f0d42fe7e51bd3c3eadf52987092df9318e15b3892f4ec3117975908443cba3  vendor_boot-oscaro-m1.4-7.2-oscaro-m1.4.img
+6f39fb51a3568b4a89231dca5620fbea03d97ae44d0d700f2da21a57fdf693ab  dtbo-neutral-oscaro-m1.4.img
+device results: M1.3 no USB gadget, pstore only devinfo-ramoops; M1.4 untested

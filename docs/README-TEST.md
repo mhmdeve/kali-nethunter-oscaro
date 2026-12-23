@@ -1,111 +1,102 @@
-# OSCARO M1 — first test (mainline kernel + initramfs, no Kali rootfs yet)
+# OSCARO M1.4 test — OnePlus Nord CE 2 Lite (oscaro)
 
-Device: OnePlus Nord CE 2 Lite 5G, CPH2409 (OP535DL1), Android 14
-`CPH2409_14.0.0.3000(EX01)`, kernel 5.4.254-qgki.
-Confirmed 2026-12-23: Android is on slot **_b**, so the M1 test slot is **_a**
-and **_b is the rollback slot**. Bootloader was locked at first check;
-**Hamza unlocked it himself 2026-12-23 08:40 PKT** ("Unlocked already").
+M1.3 result: USB gadget never enumerated; pstore after rollback contained
+ONLY devinfo-ramoops-0 (bootloader), no console/dmesg/pmsg.
 
-## Verify before flashing
+## Forensic findings vs stock 3000 (exact images, manifest-verified)
 
-```
-fastboot getvar unlocked        # expect: unlocked: yes
-fastboot getvar current-slot    # expect: b  (Android). If not b, STOP.
-# in Android: getprop ro.boot.flash.locked   # expect 0 after unlock
-```
+Stock vendor_boot DTB blob = 14 base DTBs (board-id 0) + tail; board
+identity is in dtbo overlays (21707 = dtbo entry 29, 21708 = entry 39,
+board-id 0x1000b, msm-id 507). Merged stock base+21707 overlay compared
+against our M1.3 DTB:
 
-Unlocking wipes userdata — that already happened on Hamza's side; he has a
-backup. If `unlocked` is not `yes`, do not flash; unlocking is Hamza's call.
+1. **PMK8350 SID wrong (headline):** stock `qcom,pmk8350@0 reg=<6 0>`
+   (SID 6, same as pdx225). Ours used SID 0, which also collided/merged
+   with pm6125@0 node. Stock SIDs: pm6125 @0 and @1, pmr735a @4,
+   pmk8350 @6. Ours now: pm6125 @0/@1, pmr735a @4, pmk8350 @6.
+2. **No watchdog node:** upstream sm6375.dtsi has no watchdog node at
+   all, so CONFIG_QCOM_WDT=y never probed; bootloader watchdog unpetted.
+   Stock: qcom,wdt@f410000, interrupts SPI 0/1, bark ~11s.
+3. **Ramoops region MATCHES stock exactly:** 0xe9700000 size 0x600000,
+   record 0x40000, console 0x40000, ftrace 0x100000, pmsg 0x100000.
+   Only missing piece was devinfo-size 0x8000 (now added). So empty
+   pstore was NOT a region mismatch.
+4. **Cmdline placement:** stock boot cmdline EMPTY, full cmdline in
+   vendor_boot. Ours was the reverse. M1.4 puts cmdline in BOTH images
+   plus chosen/bootargs fallback in DTS.
+5. **Earlycon UART:** stock console earlycon=0x04c8c000 (serial0);
+   ours was 0x4a84000 (hsuart, disabled node). Now 0x04c8c000.
+6. **Reserved-memory deltas:** stock cdsp reg 0x9b800000/0x1e00000
+   (upstream 0x88700000), cdsp_secure_heap 0xa00000 (upstream
+   0x1e00000), adsp 0x2800000 (upstream 0x2000000). Aligned to stock.
+   hyp/smem/xbl/splash 0x85200000/removed 0xc0000000 already matched.
+7. **USB supplies match stock:** hsphy vdd=pm6125_l7, vdda18=pm6125_l10,
+   vdda33=pmr735a_l7. DWC3 0x4e00000, HS max speed. No change.
+8. **Packaging:** header v3 fields/addresses match stock
+   (kernel_addr 0x8000, ramdisk 0x1000000, tags 0x100, dtb 0x1f00000).
+   Stock os_version 12.0.0/2026-08, ours 14.0.0/2026-12 (vbmeta_a
+   verification disabled, so not expected to matter). Stock kernel
+   text_offset 0x80000, mainline Image text_offset 0 (normal mainline).
+   Vendor ramdisk: stock 720255B real, ours 149B placeholder cpio.gz;
+   ABL concatenates vendor+generic ramdisk, kernel unpacks both.
+9. **dtbo:** dtbo_a was erased. ABL merges dtbo overlay onto vendor_boot
+   DTB; erased = no overlay (proceeded, per M1.1 loop) but a stock
+   overlay merged onto mainline DTB would corrupt it. Neutral dtbo
+   image included — flash it to dtbo_a, NEVER stock dtbo to slot _a.
 
-Do NOT flash userdata. Do NOT erase persist / modemst1 / modemst2 / fsg / fsc.
-This first test does NOT install a Kali rootfs. It only proves (or disproves)
-that a mainline kernel boots to an initramfs with USB gadget console/network
-on the inactive slot. Android on _b stays untouched.
+## M1.4 changes vs M1.3 (evidence-only)
 
-## Files
+- DTS: #define PMK8350_SID 6 before pmk8350.dtsi (stock + pdx225).
+- DTS: watchdog@f410000 qcom,kpss-wdt, sleep_clk, GIC_SPI 0 edge.
+- DTS: ramoops devinfo-size = 0x8000 (exact stock split).
+- DTS: chosen/bootargs fallback with full debug cmdline.
+- DTS: reserved-memory cdsp/adsp/secure-heap reg aligned to stock.
+- Cmdline in BOTH boot and vendor_boot:
+  console=tty0 console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000
+  loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic
+  rdinit=/init log_buf_len=1M initcall_debug
+  androidboot.hardware=qcom androidboot.usbcontroller=4e00000.dwc3
+- Config: CONFIG_DRM_PANIC=y added. Verified =y in final .config:
+  PSTORE, PSTORE_RAM, PSTORE_CONSOLE, PSTORE_PMSG, SYSFB_SIMPLEFB,
+  FRAMEBUFFER_CONSOLE, DRM_SIMPLEDRM, QCOM_WDT, SM_GCC_6375.
+- Init: writes marker + full dmesg to /dev/pmsg0 immediately at start.
+- Neutral dtbo image included.
+- Kernel 7.2.0-oscaro-m1.4, clang 23, 0 warnings, header-v3 parse-back
+  OK, sha256 in sha256sums-m1.4.txt.
 
-- `boot-oscaro-m1-*.img` — header v3, mainline Image + initramfs ramdisk
-- `vendor_boot-oscaro-m1-*.img` — header v3, minimal vendor ramdisk + oscaro DTB
-- raw `Image-*`, `sm6375-oneplus-nord-ce2-lite-*.dtb`, `initramfs-*.cpio.gz`
-- `sha256sums.txt` — verify before flashing: `sha256sum -c sha256sums.txt`
+## Where logs appear / how to retrieve
 
-## Flash to test slot _a only
+1. **Screen (simplefb console):** console=tty0 + SYSFB_SIMPLEFB +
+   FRAMEBUFFER_CONSOLE + DRM_PANIC. Kernel log/panic should draw on
+   display over ABL splash framebuffer 0x85200000. Photograph screen.
+2. **Pstore/ramoops:** after rollback to _b and Android boot, run
+   `./oscaro-backup-and-logs.sh --pstore` BEFORE another _a boot.
+   Expect console-ramoops-0 (kernel console), pmsg-ramoops-0 (init
+   marker + dmesg dump if init reached), dmesg-ramoops-0 on panic.
+3. **USB gadget:** ping/telnet 172.16.42.1, ACM ttyGS0; init prints
+   dmesg tail on console.
 
-```
-fastboot getvar current-slot        # expect: b  (Android). If not b, STOP and re-check.
-fastboot flash boot_a boot-oscaro-m1-*.img
-fastboot flash vendor_boot_a vendor_boot-oscaro-m1-*.img
-fastboot erase dtbo_a
+## Test
+
+```bash
+fastboot flash boot_a boot-oscaro-m1.4-7.2-oscaro-m1.4.img
+fastboot flash vendor_boot_a vendor_boot-oscaro-m1.4-7.2-oscaro-m1.4.img
+fastboot flash dtbo_a dtbo-neutral-oscaro-m1.4.img
 fastboot --set-active=a
 fastboot reboot
 ```
 
-Why erase `dtbo_a`: the stock Android DTBO overlay is written for the
-downstream 5.4 kernel; applying it on top of a mainline DTB is known to break
-mainline boots on SM6375 devices (Kali NetHunter Pro QCOM install notes and
-the rhodep/pdx225 mainline ports both erase/ignore dtbo). Only the test
-slot's dtbo is erased; `dtbo_b` (Android) is untouched. To restore _a fully
-later, reflash stock `dtbo_a` from the CPH2409_14.0.0.3000(EX01) firmware.
+Observe: screen text/photo, reboot timing or hang, lsusb, ping.
+Rollback: VolDown+Power, `fastboot --set-active=b`, `fastboot reboot`,
+then pstore pull immediately.
 
-Note on slot syntax: modern fastboot uses `fastboot --set-active=a`.
-Older builds use `fastboot set_active a`. Use whichever yours accepts.
+## Ranked remaining suspects if M1.4 still silent
 
-vbmeta: not flashed in this test. With an unlocked bootloader, AVB
-verification is not enforced for boot/vendor_boot on this class of device,
-but this is **unproven on oscaro** — if the bootloader refuses or bootloops
-with a vbmeta/verity error, roll back (below) and report the exact screen.
+1. ABL not starting kernel at all (DTB selection/dtbo/vbmeta/os_version).
+2. Early crash before console/pstore registration (PSCI/SCM/RPMH/SPMI).
+3. simplefb format/stride wrong (screen stays logo despite boot).
+4. USB PHY/GDSC/clock path (boots, no gadget; pstore/screen would show).
+5. Watchdog bark shorter than probe time.
 
-## What success looks like
-
-1. Phone leaves fastboot, screen may stay on the OnePlus logo / go dark —
-   M1 does not promise a working display (simplefb is included only if the
-   framebuffer could be sourced; see PORTING.md). Judge by USB, not screen.
-2. On the Linux PC, a new USB device appears:
-   ```
-   lsusb            # new device, "OSCARO M1" product string
-   ip addr          # new usb0/enx* interface
-   dmesg | tail     # RNDIS + CDC ACM (ttyACM0) enumerated
-   ```
-3. Network: the phone is `172.16.42.1` and runs a DHCP server, so the PC
-   interface should get `172.16.42.2`. If not, set it manually:
-   ```
-   sudo ip addr add 172.16.42.2/24 dev <usb-iface>
-   ping 172.16.42.1
-   telnet 172.16.42.1     # root shell, no password (M1 USB-only test)
-   ```
-4. Serial: `screen /dev/ttyACM0 115200` (or minicom) shows a shell.
-5. In the shell, `dmesg` shows `OSCARO M1 INITRAMFS BOOTED` and
-   `OSCARO M1 READY` markers. Send back: full `dmesg`, `cat /proc/cmdline`,
-   `ls /sys/class/udc`, `ls /sys/class/net`, `ls /dev/mmcblk* /dev/sd*`.
-
-## What failure looks like
-
-- Bootloop / back to fastboot / stuck logo with no USB enumeration after
-  60 s: kernel or DTB did not reach initramfs, or USB gadget failed.
-- USB enumerates but no `usb0`/no ping: gadget bound but RNDIS failed;
-  try the ACM serial (`/dev/ttyACM0`) and report `lsusb -v` output.
-- Any vbmeta/verity error screen: report exact text, then roll back.
-
-## Rollback to Android (_b)
-
-Hold Power + Volume Down to enter fastboot (or `adb reboot bootloader` if
-Android is up), then:
-
-```
-fastboot getvar current-slot
-fastboot --set-active=b
-fastboot reboot
-```
-
-Android on _b was never modified, so this returns to stock. If _a ever needs
-full restoration, reflash stock `boot_a`, `vendor_boot_a`, `dtbo_a` from the
-CPH2409_14.0.0.3000(EX01) firmware package.
-
-## Proven locally vs unproven on device
-
-Proven in the build VM: kernel compiles, DTB compiles with dtc, boot and
-vendor_boot headers parse back (magic/version/sizes/offsets), initramfs
-contains an arm64 static BusyBox, sha256sums generated.
-Unproven until Hamza's test: bootloader accepts these images, mainline
-kernel boots on oscaro hardware, USB DWC3 gadget enumerates, simplefb
-display, UFS/SD access. Nothing here has been flashed by the agent.
+Tested locally: build 0 warnings, DTB decompile (pmic@6, watchdog,
+ramoops), header parse-back, sha256. Unproven: device boot/USB/screen.
