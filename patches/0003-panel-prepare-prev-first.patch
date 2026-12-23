@@ -1,0 +1,4 @@
+panel-ilitek-ili7807s: set prepare_prev_first=true in probe.
+Bridge chain pre_enable default order last-to-first ran panel
+prepare (DCS writes) before DSI host power_on; dsi_host_transfer
+-EINVAL when !power_on. Same flag panel-novatek-nt36672e.c:562.

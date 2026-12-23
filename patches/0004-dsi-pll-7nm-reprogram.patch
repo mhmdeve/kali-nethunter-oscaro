@@ -1,0 +1,3 @@
+dsi_phy_7nm: vco_prepare reprograms cached VCO rate when PLL
+decimal divider reads 0 (regs lost to GDSC/CX collapse), mirroring
+dsi_pll_10nm_vco_prepare which always calls vco_set_rate.

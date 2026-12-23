@@ -210,3 +210,15 @@ sha256 (test package, not committed):
 6b010855527950409ff49f1dcdea537dd7f8fcafd9324e38be83b0890e9ff06e  boot-oscaro-m5.3-7.2-oscaro-m5.3.img
 f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.3-7.2-oscaro-m5.3.img
 8e8d19fbecd26fe744ee70221b8a72efb6a00ef4bc3abae64901f527aeab5111  initramfs-7.2-oscaro-m5.3.cpio.gz
+
+M5.3 device-tested 2026-12-23: card1-DSI-1, DSI PLL
+lock status=0, Lucid latch failed, panel DCS -22,
+a630_sqe loaded, a615_zap.mdt -2, dsi_err 5.
+M5.4 built, test pending: panel prepare_prev_first,
+7nm PHY PLL reprogram when dec==0, a615_zap from
+vendor erofs in super via LP helper (ro). No Kali
+rootfs/firmware/binaries in repo or zip.
+sha256 (test package, not committed):
+1740301eea8a6a612d7dad1cee3bc8122ab458e5169f3559ef2d0291e82c98a7  boot-oscaro-m5.4-7.2-oscaro-m5.4.img
+f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.4-7.2-oscaro-m5.4.img
+edb0c04b5d1c843e713891f08da7902e1c6a552dc98b6bf25f5f9b08eb8e5a77  initramfs-7.2-oscaro-m5.4.cpio.gz

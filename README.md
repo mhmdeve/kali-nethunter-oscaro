@@ -222,7 +222,21 @@ Work in progress. Milestones:
   minimal rootfs; SSID/password not recorded here).
   See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
   BT hci0, monitor/injection, audio, modem data.
-- **M5.3 (built, test pending):** M5.2 device: card1-DSI-1
+- **M5.4 (built, test pending):** M5.3 device: card1-DSI-1,
+  DSI PLL lock status=0, Lucid latch failed, panel DCS
+  ff780706 -22, a630_sqe loaded, a615_zap.mdt -2. Fixes
+  (trace in `docs/README-TEST-M5.4.md`): panel
+  prepare_prev_first=true (DCS ran before DSI host
+  power_on; `patches/0003-panel-prepare-prev-first.patch`),
+  7nm PHY vco_prepare reprograms PLL when dec==0
+  (`patches/0004-dsi-pll-7nm-reprogram.patch`), a615_zap
+  copied at boot from vendor erofs in super via LP
+  metadata helper (`initramfs/oscaro-lp-vendor.c`, ro).
+  120Hz DSC kept (only panel timing). Userdata not
+  reflashed, no Kali rootfs in zip. Unproven: PLL lock,
+  DCS ack, panel/bias, PPS/DSC, zap mount, Phosh, touch
+  protocol. Rollback M4.3. See `docs/README-TEST-M5.4.md`.
+- **M5.3 (device-tested 2026-12-23):** M5.2 device: card1-DSI-1
   renderD128, msm fb0, GPU/DSI bound. Fail: DSI PLL lock
   status=0, Lucid PLL latch failed, panel DCS ff780706 -22,
   a630_sqe.fw -2, adreno vdd/vddcx dummy, dsi_err 5.
