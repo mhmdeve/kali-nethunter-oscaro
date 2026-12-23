@@ -182,6 +182,27 @@ Work in progress. Milestones:
   Unproven: systemd boot in PID namespace on device,
   display persistence, ssh, GUI.
   See `docs/README-TEST-M4.1.md`.
+  **M4.1 device result (2026-12-23): fallback PROVEN** —
+  no panic, telnet shell alive, display staying, alive
+  lines printing, battery 1% (charge first). Rootfs
+  validation caught the SD card: `Bus error` reading
+  systemd + `chroot: can't execute '/bin/sh': Exec format
+  error` — bad/corrupt card, not a kernel fault.
+  M4.2 (built, test pending): Kali rootfs on internal
+  UFS `userdata` instead of SD. **DATA LOSS APPROVED:**
+  `fastboot flash userdata` erases all Android user data
+  on both slots (userdata is shared, not A/B); Android
+  _b system stays but returns factory-fresh and needs
+  format-data (metadata/encryption mismatch) — see
+  rollback in `docs/README-TEST-M4.2.md`.
+  `scripts/make-userdata-rootfs-image.sh` builds the ext4
+  image from the rootfs tar already on hand (fixes 2770
+  modes, fstab userdata); **no Kali rootfs in the M4.2
+  zip**. Init root device
+  `/dev/disk/by-partlabel/userdata`, same M4.1 validation
+  + supervised systemd + telnet fallback; super/persist/
+  modem untouched. Unproven: systemd boot from userdata,
+  display persistence, ssh under Kali.
 - **M5:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See

@@ -123,3 +123,18 @@ sha256 (test package, not committed):
 6f64c315347f223ccbdfa90c221e434edb356b1a7ea8012a94d07af2b31d24de  boot-oscaro-m4.1-7.2-oscaro-m4.1.img
 b78303e4eaf1871634e8b981eb383e345938ea548bca6a8ba40ceb29bb3f3185  vendor_boot-oscaro-m4.1-7.2-oscaro-m4.1.img
 f4da9469da6dcf3f518a87cfe712d53e08bb12b2cba7c2f918a1999aefe4d120  initramfs-7.2-oscaro-m4.1.cpio.gz
+
+M4.1 device-tested 2026-12-23: fallback PROVEN - no panic,
+telnet shell alive, display staying, alive lines, batt=1%.
+Rootfs validation: Bus error reading systemd, chroot
+/bin/sh Exec format error - SD card bad/corrupt.
+M4.2 built, test pending: Kali rootfs on internal userdata
+(data loss approved; userdata shared both slots, Android
+_b returns factory-fresh + format data). Image builder
+scripts/make-userdata-rootfs-image.sh from existing tar,
+no rootfs in zip. Init root /dev/disk/by-partlabel/userdata,
+M4.1 validation/supervision/fallback kept.
+sha256 (test package, not committed):
+b01653532bcc1805987f08e6c3a9e4f2168e0170cdaec4af773ba3d814fce621  boot-oscaro-m4.2-7.2-oscaro-m4.2.img
+b78303e4eaf1871634e8b981eb383e345938ea548bca6a8ba40ceb29bb3f3185  vendor_boot-oscaro-m4.2-7.2-oscaro-m4.2.img
+a0b897d58d210b3e9cc1e9e8086f0fc95f2681cd5dd86b74915cab7ddefd249a  initramfs-7.2-oscaro-m4.2.cpio.gz
