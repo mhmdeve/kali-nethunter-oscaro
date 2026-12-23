@@ -555,7 +555,11 @@
 		nvmem-cells = <&gpu_speed_bin>;
 		nvmem-cell-names = "speed_bin";
 		#cooling-cells = <2>;
-		status = "okay";
+		/* M5.8: GPU disabled for Phosh-reboot bisect. M5.7:
+		 * phosh start rebooted, zap missing / gpu hw init
+		 * fail. No renderD128/zap probe; phoc pixman
+		 * KMS-only. Re-enable after bisect. */
+		status = "disabled";
 
 		gpu_zap_shader: zap-shader {
 			memory-region = <&pil_gpu_micro_code_mem>;
@@ -609,7 +613,8 @@
 		power-domains = <&gpucc GPU_CX_GDSC>,
 				<&gpucc GPU_GX_GDSC>;
 		power-domain-names = "cx", "gx";
-		status = "okay";
+		/* M5.8: GMU wrapper disabled with GPU (see above). */
+		status = "disabled";
 	};
 
 	/* Display clocks: stock dispcc@5f00000, mainline dispcc-sm6375

@@ -9,7 +9,19 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 ## Status
 
-- **M5.7 (built 2026-12-23, test pending):** ext4 userdata
+- **M5.8 (built 2026-12-23, test pending):** Phosh-reboot
+  bisect (boot only, no Kali tar, userdata untouched).
+  M5.7 device: fix-gui then phosh start reboots, battery
+  16-20%, no panic log, zap missing / gpu hw init fail,
+  fbcon full-width OK, Kali graphical target. M5.8: gpu+gmu
+  DTS disabled (no renderD128/zap probe; phoc pixman
+  KMS-only), init alive-loop killed before systemd (was
+  writing tty0 every 5s fighting phoc VT),
+  RuntimeWatchdogSec=0, phosh debug wrapper logging
+  `/var/log/oscaro-phosh.log`, WLR_DRM_NO_MODIFIERS,
+  PHOC_DEBUG, drm.debug=0x1e. No fix-gui run needed.
+  See `docs/README-TEST-M5.8.md`.
+- **M5.7 (built 2026-12-23, device-tested):** ext4 userdata
   corruption prevention. Cause: no-journal image (fastboot sparse
   don't-care) + noload mount + unclean resets tore metadata.
   Init now e2fsck + creates journal on-device + ordered/barrier
