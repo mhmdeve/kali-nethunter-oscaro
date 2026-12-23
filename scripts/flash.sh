@@ -43,14 +43,14 @@ if ls sha256sums*.txt >/dev/null 2>&1; then
   done
 else echo "no sha256sums file, skipping"; fi
 
-echo "== Device check (must be oscaro / CPH2409, unlocked)"
+echo "== Device check (must be oscaro/holi / CPH2409, unlocked)"
 fastboot devices | grep -q . || { echo "ERROR: no fastboot device"; exit 1; }
 getvar() { fastboot getvar "$1" 2>&1 | sed -n "s/.*$1: *//p" | head -1; }
 PRODUCT=$(getvar product); UNLOCKED=$(getvar unlocked); SLOT=$(getvar current-slot)
 echo "product=$PRODUCT unlocked=$UNLOCKED current-slot=$SLOT"
 case "$PRODUCT" in
-  oscaro|CPH2409|OP535DL1) ;;
-  *) echo "ERROR: product '$PRODUCT' is not oscaro/CPH2409 - refusing"; exit 1 ;;
+  holi|oscaro|CPH2409|OP535DL1) ;;
+  *) echo "ERROR: product '$PRODUCT' is not holi/oscaro/CPH2409 - refusing"; exit 1 ;;
 esac
 [ "$UNLOCKED" = "yes" ] || { echo "ERROR: bootloader not unlocked"; exit 1; }
 
