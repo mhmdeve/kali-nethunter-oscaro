@@ -44,3 +44,10 @@ CONFIG_WIREGUARD=y
 # Input buttons
 CONFIG_KEYBOARD_GPIO=y
 CONFIG_INPUT_EVDEV=y
+# M1 trim (build time + size): non-QCOM arch families and unused
+# subsystems disabled in final oscaro-m1.config; ath10k/BT/sound/media
+# off for M1 (no modules shipped in initramfs), re-enable in M2-M4.
+# CONFIG_ATH10K is not set
+# CONFIG_BT is not set
+# CONFIG_SOUND is not set
+# CONFIG_MEDIA_SUPPORT is not set

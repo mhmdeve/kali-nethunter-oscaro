@@ -1,0 +1,5 @@
+kernel: mainline 7.2.0 (cdn.kernel.org linux-7.2.tar.xz), no rhodep patches
+config: arm64 defconfig + config/oscaro-m1.fragment, trimmed non-QCOM/unused, ath10k/BT/sound/media off M1
+compiler: clang 23 LLVM=1, warnings: 0 (grep warning: kbuild.log)
+dtb: dtc clean build; round-trip 10 unique_unit_address warnings from upstream sm6375.dtsi QUP nodes
+boot header v3 verified by scripts/mkbootimg_oscaro.py parse-back

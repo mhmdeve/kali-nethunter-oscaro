@@ -11,9 +11,11 @@ Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
 
 Work in progress. Milestones:
 
-- **M1 (current):** mainline kernel + oscaro board DTS boots to a minimal
-  initramfs with USB gadget console, tested on the inactive A/B slot so
-  Android stays untouched on the other slot.
+- **M1 (built, device test pending):** mainline 7.2 kernel + oscaro board
+  DTS + minimal initramfs with USB gadget console, packaged as header-v3
+  boot/vendor_boot images (0 build warnings, checksums verified locally).
+  Tested on the inactive A/B slot so Android stays untouched on the other
+  slot. Boot on real hardware is not yet proven.
 - **M2:** display, touch, GPU acceleration.
 - **M3:** Wi-Fi/Bluetooth, battery, safe charging.
 - **M4:** Kali rootfs, Phosh, NetHunter tools, injection testing.
