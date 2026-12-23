@@ -222,7 +222,20 @@ Work in progress. Milestones:
   minimal rootfs; SSID/password not recorded here).
   See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
   BT hci0, monitor/injection, audio, modem data.
-- **M5.2 (built, test pending):** M5.1 device: card0=simpledrm
+- **M5.3 (built, test pending):** M5.2 device: card1-DSI-1
+  renderD128, msm fb0, GPU/DSI bound. Fail: DSI PLL lock
+  status=0, Lucid PLL latch failed, panel DCS ff780706 -22,
+  a630_sqe.fw -2, adreno vdd/vddcx dummy, dsi_err 5.
+  OnePlusOSS-traced (file:line in `docs/README-TEST-M5.3.md`):
+  DCS format correct, -22 = host !power_on after PLL fail;
+  PHY power-domains rpmpd VDDMX required-opps svs_plus
+  (blair-sde.dtsi:22,29-32), dispcc VDDCX low_svs
+  (blair.dtsi:1242), a630_sqe.fw in initramfs, a615_zap
+  copied from phone modem partition at boot. Userdata not
+  reflashed, no Kali rootfs in zip. Unproven: PLL lock,
+  panel/bias, PPS/DSC, zap copy, Phosh. Rollback M4.3.
+  See `docs/README-TEST-M5.3.md`.
+- **M5.2 (device-tested 2026-12-23):** M5.1 device: card0=simpledrm
   only, white then black, DSI PLL lock failed status=0,
   msm_dsi vdda dummy regulator, adreno no OPP table, adev
   bind -19, no card0-DSI-1. OnePlusOSS-traced fixes

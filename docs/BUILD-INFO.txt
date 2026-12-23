@@ -198,3 +198,15 @@ sha256 (test package, not committed):
 df7ee4330967112a175c68b065e70b62180d95d53ad535d2841204a92bb79af9  boot-oscaro-m5.2-7.2-oscaro-m5.2.img
 65e9142eb7a2034573f53b71a3b5f0454fe9cb08c3d35e78777cfd75a24d03cd  vendor_boot-oscaro-m5.2-7.2-oscaro-m5.2.img
 9cb919c22313e35c82defd88645da544ccb9d4704f0227c812b568a22ba52c04  initramfs-7.2-oscaro-m5.2.cpio.gz
+
+M5.2 device-tested 2026-12-23: card1-DSI-1 renderD128
+msm fb0 bound; DSI PLL lock status=0, Lucid latch
+failed, panel DCS -22, a630_sqe.fw -2, dsi_err 5.
+M5.3 built, test pending: CX/MX opp votes for DSI PHY
++ dispcc PLL, a630_sqe.fw initramfs, a615_zap copied
+from modem partition at boot. No Kali rootfs/firmware/
+binaries in repo or zip.
+sha256 (test package, not committed):
+6b010855527950409ff49f1dcdea537dd7f8fcafd9324e38be83b0890e9ff06e  boot-oscaro-m5.3-7.2-oscaro-m5.3.img
+f728c34eb7224507d339cc3220997a2070ce0f752cdd7fac33979e7e99be44f6  vendor_boot-oscaro-m5.3-7.2-oscaro-m5.3.img
+8e8d19fbecd26fe744ee70221b8a72efb6a00ef4bc3abae64901f527aeab5111  initramfs-7.2-oscaro-m5.3.cpio.gz

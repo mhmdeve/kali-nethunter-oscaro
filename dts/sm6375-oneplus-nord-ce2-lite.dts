@@ -789,6 +789,11 @@
 		clock-names = "bi_tcxo", "gcc_disp_gpll0_clk",
 			      "dsi0_phy_pll_out_byteclk",
 			      "dsi0_phy_pll_out_dsiclk";
+		/* M5.3: blair.dtsi:1242 dispcc vdd_cx=<&S2E_LEVEL>;
+		 * qcom_cc genpd attach + opp vote: CX at operating
+		 * level for Lucid PLL latch (M5.2 latch failed). */
+		power-domains = <&rpmpd SM6375_VDDCX>;
+		required-opps = <&rpmpd_opp_low_svs>;
 		#clock-cells = <1>;
 		#reset-cells = <1>;
 		#power-domain-cells = <1>;
@@ -1027,6 +1032,14 @@
 			clocks = <&dispcc DISP_CC_MDSS_AHB_CLK>,
 				 <&rpmcc RPM_SMD_XO_CLK_SRC>;
 			clock-names = "iface", "ref";
+
+			/* M5.3: blair-sde.dtsi:22 phy vdda-0p9=<&S1E_LEVEL>
+			 * SVS_L1..TURBO_L1 (:29-32), S1E=MX rail. Mainline
+			 * 6375 phy cfg has no regulator_data: vote MX via
+			 * genpd+opp (svs_plus=SVS_L1). M5.2 PLL lock
+			 * status=0 = MX low during pll_init/enable. */
+			power-domains = <&rpmpd SM6375_VDDMX>;
+			required-opps = <&rpmpd_opp_svs_plus>;
 
 			status = "okay";
 		};
