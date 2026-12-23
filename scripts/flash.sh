@@ -12,18 +12,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 # Locate images: current dir, parent (scripts/ in repo), or out/
 for d in . .. out ../out; do
-  if ls "$d"/boot-oscaro-*.img >/dev/null 2>&1; then cd "$d"; break; fi
+  if [ -f "$d/boot.img" ] && [ -f "$d/vendor_boot.img" ]; then cd "$d"; break; fi
 done
-# M5.16: was hardcoded boot-oscaro-m5.14-* -> with reused out/ it
-# reflashed the STALE M5.14 images after an M5.15 build ("still pink",
-# touch/power unchanged). Always take the newest version present.
-BOOT=$(ls boot-oscaro-*.img 2>/dev/null | sort -V | tail -1 || true)
-VER=$(echo "$BOOT" | sed -n 's/^boot-oscaro-\(m[0-9.]*\)-.*/\1/p')
-VENDOR=$(ls vendor_boot-oscaro-"$VER"-*.img 2>/dev/null | sort -V | tail -1 || true)
+# Standard names only, one version, overwritten every build.
+# (Was hardcoded boot-oscaro-m5.14-* -> reflashed stale M5.14 after
+# an M5.15 build: "still pink", touch/power unchanged.)
+BOOT=boot.img; VENDOR=vendor_boot.img
 USERDATA_IMG=$(ls userdata-kali-*-full.img 2>/dev/null | sort -V | tail -1 || true)
-[ -n "$BOOT" ] && [ -n "$VENDOR" ] || {
-  echo "ERROR: boot/vendor_boot images not found in $(pwd) (ls boot-oscaro-*.img vendor_boot-oscaro-*.img)"; exit 1; }
-echo "== Images: $BOOT / $VENDOR"
+[ -f "$BOOT" ] && [ -f "$VENDOR" ] || {
+  echo "ERROR: boot.img/vendor_boot.img not found in $(pwd) - build first: bash scripts/build-and-flash.sh --build-only"; exit 1; }
+echo "== Images: $BOOT / $VENDOR ($(stat -c %y "$BOOT" 2>/dev/null | cut -d. -f1))"
 # Native build has no vbmeta in repo: generate disabled AVB image (flags=3, same as avbtool --flags 3)
 if [ ! -f vbmeta-disabled.img ]; then
   python3 -c "import struct; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open('vbmeta-disabled.img','wb').write(b)"

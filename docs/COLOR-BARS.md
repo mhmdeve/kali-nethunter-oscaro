@@ -6,14 +6,15 @@
 reused `out/` dir (incremental builds, no clean), an M5.15 build
 followed by flash re-flashed the **stale M5.14** boot/vendor_boot —
 identical pink, touch and power behaviour. flash.sh now picks the
-newest version-sorted `boot-oscaro-*.img` and the matching
-vendor_boot, and prints `== Images: ...` before flashing.
+standard names only: build writes `out/boot.img` +
+`out/vendor_boot.img`, overwritten every build, old versioned
+images deleted — exactly one version in out/.
 
-Retest M5.15 properly first (no rebuild needed):
+Retest M5.15 properly first (incremental rebuild, no clean):
 
 ```bash
 git pull
-bash scripts/build-and-flash.sh --flash-only   # check == Images: line says m5.15
+bash scripts/build-and-flash.sh   # writes out/boot.img + out/vendor_boot.img, flashes them
 ```
 
 ## If still magenta: RGB bars (exact transform)

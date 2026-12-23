@@ -7,8 +7,8 @@
 #   bash scripts/setup-and-build.sh --setup-only # install tools only
 #   bash scripts/setup-and-build.sh --jobs 8     # parallel jobs (default: nproc)
 #
-# Output: out/boot-oscaro-m5.15-7.2-oscaro-m5.15.img
-#         out/vendor_boot-oscaro-m5.15-7.2-oscaro-m5.15.img  (+ raw Image/DTB/initramfs)
+# Output: out/boot.img + out/vendor_boot.img (standard names, overwritten
+#         every build - one version only, no versioned image pile-up)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -232,15 +232,18 @@ cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
 cp "$REPO/docs/README-TEST-M5.15.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
+# Standard names only, overwritten each build. Remove old versioned
+# images so out/ holds exactly one boot/vendor_boot (stale m5.14 pick bug).
+rm -f "$OUT"/boot-oscaro-*.img "$OUT"/vendor_boot-oscaro-*.img
 python3 "$REPO/scripts/mkbootimg_oscaro.py" boot \
   --kernel "$OUT/Image-$VER" --ramdisk "$OUT/initramfs-$VER.cpio.gz" \
-  --cmdline "$CMDLINE" -o "$OUT/boot-oscaro-m5.15-$VER.img"
+  --cmdline "$CMDLINE" -o "$OUT/boot.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" vendor \
   --ramdisk "$SRC/vendor-ramdisk.cpio.gz" \
   --dtb "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
-  --cmdline "$CMDLINE" -o "$OUT/vendor_boot-oscaro-m5.15-$VER.img"
+  --cmdline "$CMDLINE" -o "$OUT/vendor_boot.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" verify \
-  "$OUT/boot-oscaro-m5.15-$VER.img" "$OUT/vendor_boot-oscaro-m5.15-$VER.img"
+  "$OUT/boot.img" "$OUT/vendor_boot.img"
 dtc -I dtb -O dts -o /dev/null "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
   && echo "dtc round-trip OK"
 
