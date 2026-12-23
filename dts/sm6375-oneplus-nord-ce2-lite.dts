@@ -29,6 +29,7 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/clock/qcom,sm6375-dispcc.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include "sm6375.dtsi"
 #include "pm6125.dtsi"
@@ -56,6 +57,7 @@
 
 		framebuffer: framebuffer@85200000 {
 			compatible = "simple-framebuffer";
+			status = "disabled"; /* M5 msm DRM takeover */
 			reg = <0 0x85200000 0 0xc00000>;
 			width = <1080>;
 			height = <2412>;
@@ -388,7 +390,7 @@
 	touchscreen@1 {
 		compatible = "ilitek,ili7807s";
 		reg = <1>;
-		spi-max-frequency = <9600000>;
+		spi-max-frequency = <15000000>; /* OnePlusOSS overlay:614-621 ilitek 15MHz */
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		touchscreen-size-x = <1080>;
@@ -512,7 +514,7 @@
 		iommus = <&adreno_smmu 0>;
 		qcom,gmu = <&gmu>;
 		#cooling-cells = <2>;
-		status = "disabled"; /* M2.1 white-screen bisect: GPU/GMU/dispcc off, firmware absent anyway */
+		status = "okay"; /* M5 GPU enable, firmware via rootfs */
 	};
 
 	gmu: gmu@596a000 {
@@ -531,27 +533,14 @@
 				<&gpucc GPU_GX_GDSC>;
 		power-domain-names = "cx", "gx";
 		iommus = <&adreno_smmu 5>;
-		status = "disabled"; /* M2.1 white-screen bisect: GPU/GMU/dispcc off, firmware absent anyway */
+		status = "okay"; /* M5 GPU enable, firmware via rootfs */
 	};
 
 	/* Display clocks: stock dispcc@5f00000, mainline dispcc-sm6375
 	 * driver + DPU catalog qcom,sm6375-dpu + DSI 0x5e94000 exist,
 	 * but no ILI7807S panel driver. dispcc on, mdss/dsi staged
 	 * disabled so simplefb console is not taken over. */
-	dispcc: clock-controller@5f00000 {
-		compatible = "qcom,sm6375-dispcc";
-		reg = <0 0x05f00000 0 0x20000>;
-		/* binding order: xo, gpll0, dsi byte, dsi pixel;
-		 * last two are placeholders until DSI PHY node lands */
-		clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>,
-			 <&gcc GCC_DISP_GPLL0_CLK_SRC>,
-			 <&gcc GCC_DISP_HF_AXI_CLK>,
-			 <&gcc GCC_DISP_THROTTLE_CORE_CLK>;
-		#clock-cells = <1>;
-		#reset-cells = <1>;
-		#power-domain-cells = <1>;
-		status = "disabled"; /* M3.2: dispcc probe never completed on device (M3.1 deferred fb); staged until DSI PHY clocks exist */
-	};
+
 };
 
 /* ================= M3 (2026-12-23, M2.1 UFS+screen proven) =================
@@ -633,4 +622,345 @@
  * mdss_mdp clocks); pd_ignore_unused keeps mdss GDSC on. */
 &refgen {
 	regulator-always-on;
+};
+
+/* ===== M5 mdss/dsi/panel ===== */
+/* SPDX-License-Identifier: BSD-3-Clause */
+/*
+ * Oscar o M5 part A: MDSS / DPU / DSI0 / DSI-PHY / DISPCC / panel
+ * DTS fragment for sm6375-oneplus-nord-ce2-lite-m4.1.dts.
+ * NOT a standalone .dtsi yet: integrate by (1) deleting the staged
+ * disabled dispcc node in the M4.1 DTS, (2) removing the simplefb
+ * framebuffer node when this is enabled (msm DRM takes over;
+ * cont-splash memory 0x85200000/0xc00000 stays reserved),
+ * (3) pasting this fragment at the end of the board DTS.
+ *
+ * Sources (OnePlusOSS fd3d8a9b; DISP/ = display-devicetree/display/,
+ * DT/ = devicetree/):
+ *   DISP/holi-sde-common.dtsi   mdp/dsi/phy regs+irqs (see inline)
+ *   DISP/holi-sde.dtsi          mdp/dsi clocks, supplies :90-151
+ *   DISP/blair-sde.dtsi         phy v4.1 regs, L4A, S1E :3-39
+ *   DISP/dsi-panel-oplus21707-dsbj-ili7807s-...-video.dtsi panel
+ *   DISP/holi-sde-display-common.dtsi:123-155 labibb supplies
+ *   DT/qcom/blair.dtsi:1238-1249 dispcc reg/clocks/vdd_cx
+ *   DT/qcom/holi-gdsc.dtsi:75-82 mdss_core_gdsc @0x5f01004
+ *   DT/oscar/holi-oscar-overlay-common.dtsi:81-88,486-541,682-700
+ *                               lcd bias ENP gpio53 / ENN gpio99
+ * Mainline templates: sm6350.dtsi mdss block (display-subsystem@
+ * ae00000), kodiak.dtsi (sc7280) mdss block, and the binding
+ * examples qcom,sm6375-mdss.yaml / qcom,sm6375-dispcc.yaml /
+ * qcom,dsi-phy-7nm.yaml, which already carry sm6375 regs.
+ *
+ * Mapping downstream -> mainline:
+ *   qcom,sde-kms mdss_mdp@5e00000
+ *     -> mdss display-subsystem@5e00000 "qcom,sm6375-mdss"
+ *        + child display-controller@5e01000 "qcom,sm6375-dpu"
+ *        (mdp reg shifted +0x1000: downstream sde-off=0x1000,
+ *         holi-sde-common:26; mainline catalog bases match)
+ *   qcom,dsi-ctrl-hw-v2.4 @5e94000
+ *     -> dsi@5e94000 "qcom,sm6375-dsi-ctrl","qcom,mdss-dsi-ctrl"
+ *   qcom,dsi-phy-v4.1 (blair-sde:8)
+ *     -> phy@5e94400 "qcom,sm6375-dsi-phy-7nm"
+ *        (dsi_phy_7nm_6375_cfgs has DSI_PHY_7NM_QUIRK_V4_1,
+ *         io_start 0x5e94400, min PLL 600MHz)
+ *   qcom,blair-dispcc @5f00000, clocks xo+gpll0_div only
+ *     -> "qcom,sm6375-dispcc", clocks xo, gpll0_src, phy byte,
+ *        phy pixel (binding order; byte/pixel parents are the
+ *        DSI PHY PLL outputs, which is why dispcc alone deferred
+ *        in M3.1). vdd_cx=S2E_LEVEL maps to rpmpd VDDCX OPPs on
+ *        the DPU/DSI consumers, dispcc driver takes no supply.
+ *   sde-vdd=<&mdss_core_gdsc> (holi-sde:107)
+ *     -> power-domains=<&dispcc MDSS_GDSC> on mdss
+ *        (GDSC reg 0x5f01004 is inside dispcc; downstream also
+ *         lists it as phy gdsc_base, mainline phy does not use it)
+ *   mdss_dsi0 vdda-1p2=L4A (blair-sde:4; pm6125_l4, 1.2V/21.8mA
+ *     holi-sde-common:187-194), refgen (holi-sde:133-134)
+ *     -> refgen-supply kept (dsi-controller binding); vdda-1p2
+ *        has no mainline consumer, recorded here, not in node.
+ *        Keep &refgen regulator-always-on from M4.1 until DSI
+ *        probe is proven to hold it.
+ *   phy vdda-0p9=S1E_LEVEL SVS_L1..TURBO_L1 (blair-sde:22-38)
+ *     -> S1E is the MX rail: power-domains=<&rpmpd SM6375_VDDMX>
+ *        + OPP table on dsi ctrl; 6375 phy cfg has no regulator
+ *        data, so no vdds-supply in node.
+ *   interconnects (holi-sde:109-113): sm6375.dtsi has no icc
+ *     nodes (mmss/gem/config noc), omitted; msm_mdss icc paths
+ *     are optional. Bandwidth voting UNPROVEN.
+ *   iommus: apps_smmu SID 0x820/0x2 (holi-sde:12, binding ex.)
+ *   mdss irq: GIC_SPI 186 (holi-sde-common:18) -- CONFLICTS with
+ *     binding example SPI 83 (copied from sm6350/sc7280).
+ *     Downstream value used; UNPROVEN, first thing to check if
+ *     mdss probe hangs/no vsync irq.
+ *   Panel supplies: vddio 1.8V/62mA + lab/ibb 4.6-6.0V
+ *     (labibb entry) but physical rails NOT traced: oscar has
+ *     external bias (WL2868C i2c@2f + ENP53/ENN99), no PMIC lcdb
+ *     node. Supplies left commented; panel driver treats them
+ *     optional and toggles enp/enn gpios. UNPROVEN.
+ *
+ * Extra includes needed at top of board DTS:
+ *   #include <dt-bindings/clock/qcom,sm6375-dispcc.h>
+ *   (sm6375.dtsi already includes gcc/rpmcc/rpmpd/gic headers)
+ */
+
+&soc {
+	dispcc: clock-controller@5f00000 {
+		compatible = "qcom,sm6375-dispcc";
+		reg = <0 0x05f00000 0 0x20000>;
+		clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>,
+			 <&gcc GCC_DISP_GPLL0_CLK_SRC>,
+			 <&mdss_dsi0_phy 0>,
+			 <&mdss_dsi0_phy 1>;
+		clock-names = "bi_tcxo", "gcc_disp_gpll0_clk",
+			      "dsi0_phy_pll_out_byteclk",
+			      "dsi0_phy_pll_out_dsiclk";
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+		#power-domain-cells = <1>;
+	};
+
+	mdss: display-subsystem@5e00000 {
+		compatible = "qcom,sm6375-mdss";
+		reg = <0 0x05e00000 0 0x1000>;
+		reg-names = "mdss";
+
+		/* holi-sde:94-106 gcc iface/bus/throttle/div +
+		 * dispcc iface/core; binding: iface/ahb/core */
+		clocks = <&gcc GCC_DISP_AHB_CLK>,
+			 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+			 <&dispcc DISP_CC_MDSS_MDP_CLK>;
+		clock-names = "iface", "ahb", "core";
+
+		power-domains = <&dispcc MDSS_GDSC>;
+		resets = <&dispcc DISP_CC_MDSS_CORE_BCR>;
+		iommus = <&apps_smmu 0x820 0x2>;
+
+		interrupts = <GIC_SPI 186 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		status = "okay";
+
+		mdss_mdp: display-controller@5e01000 {
+			compatible = "qcom,sm6375-dpu";
+			/* holi-sde-common:6-11, +0x1000 sde-off */
+			reg = <0 0x05e01000 0 0x8e030>,
+			      <0 0x05eb0000 0 0x2008>;
+			reg-names = "mdp", "vbif";
+
+			interrupt-parent = <&mdss>;
+			interrupts = <0>;
+
+			/* holi-sde:94-106 */
+			clocks = <&gcc GCC_DISP_HF_AXI_CLK>,
+				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+				 <&dispcc DISP_CC_MDSS_ROT_CLK>,
+				 <&dispcc DISP_CC_MDSS_MDP_LUT_CLK>,
+				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>,
+				 <&gcc GCC_DISP_THROTTLE_CORE_CLK>;
+			clock-names = "bus", "iface", "rot", "lut",
+				      "core", "vsync", "throttle";
+
+			assigned-clocks = <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
+			assigned-clock-rates = <19200000>;
+
+			operating-points-v2 = <&mdp_opp_table>;
+			power-domains = <&rpmpd SM6375_VDDCX>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					dpu_intf1_out: endpoint {
+						remote-endpoint = <&mdss_dsi0_in>;
+					};
+				};
+			};
+
+			/* rates: holi-sde-common:13-15 core 448M,
+			 * max 560M; table shape from sm6350.dtsi */
+			mdp_opp_table: opp-table {
+				compatible = "operating-points-v2";
+
+				opp-19200000 {
+					opp-hz = /bits/ 64 <19200000>;
+					required-opps = <&rpmpd_opp_min_svs>;
+				};
+
+				opp-200000000 {
+					opp-hz = /bits/ 64 <200000000>;
+					required-opps = <&rpmpd_opp_low_svs>;
+				};
+
+				opp-300000000 {
+					opp-hz = /bits/ 64 <300000000>;
+					required-opps = <&rpmpd_opp_svs>;
+				};
+
+				opp-448000000 {
+					opp-hz = /bits/ 64 <448000000>;
+					required-opps = <&rpmpd_opp_nom>;
+				};
+
+				opp-560000000 {
+					opp-hz = /bits/ 64 <560000000>;
+					required-opps = <&rpmpd_opp_turbo>;
+				};
+			};
+		};
+
+		mdss_dsi0: dsi@5e94000 {
+			compatible = "qcom,sm6375-dsi-ctrl",
+				     "qcom,mdss-dsi-ctrl";
+			/* holi-sde-common:176-179 (disp_cc_base and
+			 * mdp_intf_base regs have no mainline use) */
+			reg = <0 0x05e94000 0 0x400>;
+			reg-names = "dsi_ctrl";
+
+			interrupt-parent = <&mdss>;
+			interrupts = <4>; /* holi-sde-common:180-181 */
+
+			/* holi-sde:135-142 byte/pixel/esc from dispcc;
+			 * mainline names byte/byte_intf/pixel/core/
+			 * iface/bus (sm6350 template) */
+			clocks = <&dispcc DISP_CC_MDSS_BYTE0_CLK>,
+				 <&dispcc DISP_CC_MDSS_BYTE0_INTF_CLK>,
+				 <&dispcc DISP_CC_MDSS_PCLK0_CLK>,
+				 <&dispcc DISP_CC_MDSS_ESC0_CLK>,
+				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+				 <&gcc GCC_DISP_HF_AXI_CLK>;
+			clock-names = "byte", "byte_intf", "pixel",
+				      "core", "iface", "bus";
+
+			assigned-clocks = <&dispcc DISP_CC_MDSS_BYTE0_CLK_SRC>,
+					  <&dispcc DISP_CC_MDSS_PCLK0_CLK_SRC>;
+			assigned-clock-parents = <&mdss_dsi0_phy 0>,
+						 <&mdss_dsi0_phy 1>;
+
+			operating-points-v2 = <&dsi_opp_table>;
+			power-domains = <&rpmpd SM6375_VDDMX>;
+
+			phys = <&mdss_dsi0_phy>;
+			phy-names = "dsi";
+
+			refgen-supply = <&refgen>;
+			/* vdda-1p2 = pm6125_l4 (L4A), no mainline
+			 * consumer: vdda-1p2-supply = <&pm6125_l4>; */
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			status = "okay";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					mdss_dsi0_in: endpoint {
+						remote-endpoint = <&dpu_intf1_out>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					mdss_dsi0_out: endpoint {
+						remote-endpoint = <&panel_in>;
+					};
+				};
+			};
+
+			/* sm6350 dsi opp rates; 120Hz DSC byte clock
+			 * is ~100MHz, well under the first step */
+			dsi_opp_table: opp-table {
+				compatible = "operating-points-v2";
+
+				opp-187500000 {
+					opp-hz = /bits/ 64 <187500000>;
+					required-opps = <&rpmpd_opp_low_svs>;
+				};
+
+				opp-300000000 {
+					opp-hz = /bits/ 64 <300000000>;
+					required-opps = <&rpmpd_opp_svs>;
+				};
+
+				opp-358000000 {
+					opp-hz = /bits/ 64 <358000000>;
+					required-opps = <&rpmpd_opp_svs_plus>;
+				};
+			};
+
+			panel@0 {
+				compatible = "dsjm,ili7807s",
+					     "ilitek,ili7807s";
+				reg = <0>;
+
+				/* panel file :315-317 */
+				reset-gpios = <&tlmm 100 GPIO_ACTIVE_LOW>;
+				te-gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
+				/* oscar overlay-common lcd bias */
+				enp-gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
+				enn-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
+
+				/* UNPROVEN rails, see header:
+				 * vddio-supply = <&...>; 1.8V/62mA
+				 * lab-supply = <&...>;   4.6-6.0V
+				 * ibb-supply = <&...>;   4.6-6.0V
+				 */
+
+				pinctrl-names = "default";
+				pinctrl-0 = <&panel_pins>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&mdss_dsi0_out>;
+					};
+				};
+			};
+		};
+
+		mdss_dsi0_phy: phy@5e94400 {
+			compatible = "qcom,sm6375-dsi-phy-7nm";
+			/* blair-sde:9-13 / holi-sde-common:217-221,
+			 * split mainline-style phy/lane/pll;
+			 * gdsc 0x5f01004 + dyn_refresh 0x5e94200
+			 * have no mainline phy consumer */
+			reg = <0 0x05e94400 0 0x200>,
+			      <0 0x05e94600 0 0x280>,
+			      <0 0x05e94900 0 0x264>;
+			reg-names = "dsi_phy", "dsi_phy_lane", "dsi_pll";
+
+			#clock-cells = <1>;
+			#phy-cells = <0>;
+
+			clocks = <&dispcc DISP_CC_MDSS_AHB_CLK>,
+				 <&rpmcc RPM_SMD_XO_CLK_SRC>;
+			clock-names = "iface", "ref";
+
+			status = "okay";
+		};
+	};
+};
+
+&tlmm {
+	panel_pins: panel-pins-state {
+		/* reset tlmm100 out, TE tlmm23 in,
+		 * bias ENP tlmm53 / ENN tlmm99 out
+		 * (drive 8 on bias from oscar overlay-common:486-541) */
+		pins = "gpio23", "gpio53", "gpio99", "gpio100";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
 };

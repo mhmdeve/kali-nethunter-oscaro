@@ -222,7 +222,20 @@ Work in progress. Milestones:
   minimal rootfs; SSID/password not recorded here).
   See `docs/README-TEST-M4.3.md`. Unproven: GUI/touch,
   BT hci0, monitor/injection, audio, modem data.
-- **M5:** audio and modem last. Camera/fingerprint may never work.
+- **M5 (built, partial, test pending):** GUI/panel/touch/GPU
+  attempt, honest partial — DRM_MSM DPU/DSI + new
+  panel-ilitek-ili7807s driver (OnePlusOSS panel dtsi
+  verbatim DCS/DSC, `patches/m5/`), mdss/dsi/phy/dispcc
+  nodes, simplefb disabled (msm takeover), GPU/GMU
+  enabled (firmware in rootfs, not in repo), touch SPI
+  bring-up only: protocol unknown (downstream tp absent),
+  raw capture debugfs, **NO touch events yet**. Phosh via
+  `scripts/install-phosh-m5.sh` over ssh; userdata not
+  reflashed, no Kali rootfs in zip. Unproven: panel
+  variant, mdss irq, bias rails, PPS/DSC, GPU firmware,
+  touch protocol, Phosh. Rollback M4.3 boot/vendor_boot
+  if black. See `docs/README-TEST-M5.md`.
+- **Later:** audio and modem last. Camera/fingerprint may never work.
 
 Nothing here is device-proven until a test result says so. See
 `docs/PORTING.md` for the hardware inventory and blockers, and

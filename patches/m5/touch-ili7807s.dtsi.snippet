@@ -1,0 +1,76 @@
+/* M5 touch DTS correction -- apply to dts/sm6375-oneplus-nord-ce2-lite-m4.1.dts
+ * (replaces the &spi2 block at lines 383-397; adds pin states under &tlmm).
+ *
+ * Fixes vs M4.1 node:
+ *  - spi-max-frequency 9600000 -> 15000000. 9.6MHz is the *alternate*
+ *    synaptics,td4377@0 value; ilitek,ili7807s@1 is 15MHz
+ *    (OnePlusOSS holi-oscar-overlay-common.dtsi:562 vs :621).
+ *  - Add SPI pinmux (gpio45/46/56/57, function qup02, drive 6,
+ *    bias-disable; overlay :428-475). M4.1 node had no pinctrl, so
+ *    the QUP SE2 pins were never muxed to the SPI function.
+ *    NOTE overlay mosi config block says pins="gpio06" (:466) while
+ *    its mux says gpio46 (:458) -- gpio06 is an OEM typo, use 46.
+ *  - Add irq (gpio22 input, bias-disable, overlay :233-244) and
+ *    reset (gpio21, overlay :266-293) pin states.
+ *
+ * Kept, with reasons:
+ *  - reg = <1> and cs-gpios duplicated <57>,<57>: only one CS line
+ *    (gpio57) is wired; the two overlay alternates td4377@0 /
+ *    ili7807s@1 share it (overlay :567/:626). SPI core indexes
+ *    cs-gpios by chipselect, so index 1 must exist for reg=<1>;
+ *    index 0 is a dummy pointing at the same line. Do not "fix"
+ *    reg to <0> without re-checking GENI CS behaviour on device.
+ *  - interrupts EDGE_FALLING: overlay interrupts = <22 0x0> (:624)
+ *    specifies NO trigger type. Falling is an assumption --
+ *    verify via debugfs irq_count vs real touches; try LEVEL_LOW
+ *    if counts storm or never fire.
+ *  - No spi-cpol/spi-cpha: overlay gives no SPI mode; default
+ *    mode 0 is unverified.
+ *  - No supplies: overlay touch node lists no regulators
+ *    (incell, powered with panel/lab-ibb presumably) -- unverified.
+ */
+
+&tlmm {
+	touch_spi_default: touch-spi-default-state {
+		pins = "gpio45", "gpio46", "gpio56", "gpio57";
+		function = "qup02";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	touch_irq_default: touch-irq-default-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+		input-enable;
+	};
+
+	touch_reset_default: touch-reset-default-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+};
+
+&spi2 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&touch_spi_default>;
+	cs-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>, <&tlmm 57 GPIO_ACTIVE_LOW>;
+
+	touchscreen@1 {
+		compatible = "ilitek,ili7807s";
+		reg = <1>;
+		spi-max-frequency = <15000000>;
+		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_irq_default &touch_reset_default>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2412>;
+	};
+};

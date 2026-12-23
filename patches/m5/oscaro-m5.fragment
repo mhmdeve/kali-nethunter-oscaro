@@ -1,0 +1,20 @@
+# Oscar o M5 part A config fragment (panel/DPU) on top of oscaro-m4
+# Current m4 config: DRM_MSM not set, SM_DISPCC_6375=y,
+# BACKLIGHT_CLASS_DEVICE=y, DRM_DISPLAY_DSC_HELPER=y, DRM_MIPI_DSI=y,
+# ARM_SMMU_QCOM=y, QCOM_RPMPD=y, REGULATOR_QCOM_REFGEN=y.
+# Built-in (=y) so display works from initramfs without modules.
+CONFIG_DRM_MSM=y
+CONFIG_DRM_MSM_DPU=y
+CONFIG_DRM_MSM_DSI=y
+CONFIG_DRM_MSM_DSI_7NM_PHY=y
+CONFIG_SM_DISPCC_6375=y
+CONFIG_DRM_PANEL_ILITEK_ILI7807S=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_DRM_DISPLAY_DSC_HELPER=y
+CONFIG_DRM_MIPI_DSI=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+# Keep simpledrm/simplefb until msm DRM is proven on device, then
+# drop the simplefb node (see mdss-dsi.dtsi.txt header).
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_SYSFB_SIMPLEFB=y

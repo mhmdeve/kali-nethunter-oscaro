@@ -1,0 +1,25 @@
+# M5 touch (ILI7807S SPI) config fragment
+# Merge into the oscaro config (based on config/oscaro-m4.config).
+# Already =y in m4 config, listed for completeness / regression guard:
+CONFIG_INPUT=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_INPUT_TOUCHSCREEN=y
+CONFIG_SPI=y
+CONFIG_SPI_QCOM_GENI=y
+CONFIG_QCOM_GENI_SE=y
+CONFIG_PINCTRL_MSM=y
+CONFIG_GPIOLIB=y
+CONFIG_DEBUG_FS=y
+# New driver (patches/m5/ilitek-ili7807s-spi.c). Add to
+# drivers/input/touchscreen/Kconfig:
+#   config TOUCHSCREEN_ILITEK_ILI7807S_SPI
+#       tristate "Ilitek ILI7807S SPI touchscreen (oscaro bring-up)"
+#       depends on SPI
+#       help
+#         Raw-capture bring-up driver; protocol decode TBD.
+# and drivers/input/touchscreen/Makefile:
+#   obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o
+# Built-in (=y) preferred: no module loading in initramfs yet.
+CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI=y
+# NOT the mainline I2C driver (ili213x/23xx/25xx only, no 7807S):
+# CONFIG_TOUCHSCREEN_ILITEK is not set
