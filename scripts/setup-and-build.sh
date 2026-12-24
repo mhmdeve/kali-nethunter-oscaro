@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.61"
+VER="${KVER}-oscaro-m5.62"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -656,12 +656,27 @@ echo "M5.60 upower StateDirectory+polkitd+journal-diag OK"
 grep -q "oscaro_has_journal" "$REPO/initramfs/init" || { echo "ERROR M5.61 journal detect missing in init" >&2; exit 1; }
 grep -q "skip=1116" "$REPO/initramfs/init" || { echo "ERROR M5.61 superblock journal byte missing in init" >&2; exit 1; }
 grep -q 'MOUNT_OPTS="rw,noatime"' "$REPO/initramfs/init" || { echo "ERROR M5.61 no-journal mount opts missing in init" >&2; exit 1; }
-grep -q "OSCARO M5.61 mount FAILED" "$REPO/initramfs/init" || { echo "ERROR M5.61 mount retry verdict missing in init" >&2; exit 1; }
+grep -q "OSCARO M5.62 mount FAILED" "$REPO/initramfs/init" || { echo "ERROR M5.61 mount retry verdict missing in init" >&2; exit 1; }
 grep -q "chroot /mnt/root /usr/sbin/tune2fs -j" "$REPO/initramfs/init" || { echo "ERROR M5.61 rootfs tune2fs journal add missing in init" >&2; exit 1; }
 if grep -q "defaults,noatime,data=" "$REPO/initramfs/init" "$REPO/scripts/make-userdata-rootfs-image.sh"; then
   echo "ERROR M5.61 fstab still has journal-only data= opts" >&2; exit 1
 fi
 echo "M5.61 no-journal userdata mount retry + rootfs tune2fs OK"
+# M5.62 Hamza log: mounted journal=0, rootfs tune2fs rc=1,
+# resize ok, EXT4 checksum errors "run e2fsck -D" under systemd.
+# Real arm64 e2fsprogs in initramfs (Debian bookworm debs,
+# sha256-verified below), offline e2fsck -D -y + tune2fs -j +
+# resize2fs before mount, df verify fs extends full partition.
+grep -q "OSCARO M5.62 offline e2fsck -D -y" "$REPO/initramfs/init" || { echo "ERROR M5.62 offline e2fsck -D missing in init" >&2; exit 1; }
+grep -q "/sbin/e2fsck -D -y /dev/disk/by-partlabel/userdata" "$REPO/initramfs/init" || { echo "ERROR M5.62 e2fsck -D -y cmd missing in init" >&2; exit 1; }
+grep -q "/sbin/tune2fs -j /dev/disk/by-partlabel/userdata" "$REPO/initramfs/init" || { echo "ERROR M5.62 offline tune2fs -j missing in init" >&2; exit 1; }
+grep -q "/sbin/resize2fs /dev/disk/by-partlabel/userdata" "$REPO/initramfs/init" || { echo "ERROR M5.62 offline resize2fs missing in init" >&2; exit 1; }
+grep -q "OSCARO M5.62 df verify" "$REPO/initramfs/init" || { echo "ERROR M5.62 df verify missing in init" >&2; exit 1; }
+grep -q "OSCARO M5.62 userdata full size OK" "$REPO/initramfs/init" || { echo "ERROR M5.62 full-size verdict missing in init" >&2; exit 1; }
+grep -q "e2fsprogs-arm64" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.62 e2fsprogs fetch missing in setup" >&2; exit 1; }
+grep -q "binary-arm64/Packages.gz" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.62 arm64 Packages fetch missing in setup" >&2; exit 1; }
+grep -q "sha256sum -c" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.62 deb sha256 verify missing in setup" >&2; exit 1; }
+echo "M5.62 initramfs e2fsprogs offline fsck/journal/resize + df verify OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -776,6 +791,84 @@ python3 "$REPO/scripts/extract-touch-fw.py" "$TP_DTSI" "$FWCACHE" || {
 mkdir -p "$ROOT/lib/firmware/ilitek"
 copy_if_changed "$TP_BIN" "$ROOT/lib/firmware/ilitek/AB258_DS_ILI001.bin"
 echo "touch fw: AB258_DS_ILI001.bin (139520 bytes) in initramfs"
+# M5.62 e2fsprogs arm64 for initramfs: e2fsck/tune2fs/resize2fs
+# + libs + loader, fetched like firmware (never in git).
+# Debian bookworm arm64 debs, sha256 from Packages.gz verified,
+# fail loud on any missing/empty/non-arm64 file. Hamza M5.61
+# log: no-journal mount, tune2fs rc=1, ext4 checksum errors
+# "run e2fsck -D" -- impossible without these in initramfs.
+E2CACHE="$FWCACHE/e2fsprogs-arm64"
+E2STAGE="$E2CACHE/stage"
+if [ ! -x "$E2STAGE/sbin/e2fsck" ] || [ ! -x "$E2STAGE/sbin/tune2fs" ] || \
+   [ ! -x "$E2STAGE/sbin/resize2fs" ]; then
+  command -v dpkg-deb >/dev/null || { echo "ERROR dpkg-deb not found (install dpkg)" >&2; exit 1; }
+  log "Fetching arm64 e2fsprogs debs (Debian bookworm)"
+  rm -rf "$E2STAGE"; mkdir -p "$E2CACHE/debs" "$E2STAGE"
+  curl -fsL "https://deb.debian.org/debian/dists/bookworm/main/binary-arm64/Packages.gz" \
+    -o "$E2CACHE/Packages.gz" || { echo "ERROR e2fsprogs Packages.gz download failed" >&2; exit 1; }
+  python3 - "$E2CACHE/Packages.gz" > "$E2CACHE/manifest.tsv" <<'PYEOF'
+import gzip, sys
+want = {"e2fsprogs", "libext2fs2", "libcom-err2", "libss2",
+        "libblkid1", "libuuid1", "libc6", "libgcc-s1"}
+found, cur = {}, {}
+for line in gzip.open(sys.argv[1], "rt", errors="replace"):
+    if line.strip() == "":
+        if cur.get("Package") in want:
+            found[cur["Package"]] = cur
+        cur = {}
+    elif ": " in line and not line[0].isspace():
+        k, v = line.rstrip("\n").split(": ", 1)
+        cur[k] = v
+missing = want - set(found)
+if missing:
+    sys.exit("ERROR e2fsprogs packages not in Packages.gz: %s" % sorted(missing))
+for name in sorted(found):
+    p = found[name]
+    print("%s\t%s\t%s" % (name, p["Filename"], p["SHA256"]))
+PYEOF
+  while IFS="$(printf '\t')" read -r pkg filename sha; do
+    deb="$E2CACHE/debs/$(basename "$filename")"
+    if [ ! -s "$deb" ]; then
+      curl -fsL "https://deb.debian.org/debian/$filename" -o "$deb.tmp" || {
+        echo "ERROR e2fsprogs deb download failed: $pkg $filename" >&2; exit 1; }
+      mv "$deb.tmp" "$deb"
+    fi
+    echo "$sha  $deb" | sha256sum -c - >/dev/null || {
+      echo "ERROR e2fsprogs deb sha256 mismatch: $pkg" >&2; exit 1; }
+    dpkg-deb -x "$deb" "$E2STAGE" || {
+      echo "ERROR e2fsprogs deb extract failed: $pkg" >&2; exit 1; }
+  done < "$E2CACHE/manifest.tsv"
+fi
+mkdir -p "$ROOT/sbin" "$ROOT/lib/aarch64-linux-gnu" "$ROOT/etc"
+for b in e2fsck tune2fs resize2fs; do
+  src=""
+  for cand in "$E2STAGE/sbin/$b" "$E2STAGE/usr/sbin/$b"; do
+    [ -x "$cand" ] && src="$cand" && break
+  done
+  [ -n "$src" ] || { echo "ERROR e2fsprogs binary missing after extract: $b" >&2; exit 1; }
+  copy_if_changed "$src" "$ROOT/sbin/$b"
+  chmod 755 "$ROOT/sbin/$b"
+  file "$ROOT/sbin/$b" | grep -q "ARM aarch64" || {
+    echo "ERROR $b is not arm64; refusing to package" >&2; exit 1; }
+done
+for lib in ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libgcc_s.so.1 \
+           libext2fs.so.2 libcom_err.so.2 libe2p.so.2 libss.so.2 \
+           libblkid.so.1 libuuid.so.1; do
+  found=0
+  for dir in "$E2STAGE/lib/aarch64-linux-gnu" "$E2STAGE/usr/lib/aarch64-linux-gnu"; do
+    for f in "$dir/$lib" "$dir/$lib".*; do
+      if [ -e "$f" ] || [ -L "$f" ]; then
+        cp -a "$f" "$ROOT/lib/aarch64-linux-gnu/"
+        found=1
+      fi
+    done
+  done
+  [ "$found" = 1 ] || { echo "ERROR e2fsprogs lib missing after extract: $lib" >&2; exit 1; }
+done
+ln -sf aarch64-linux-gnu/ld-linux-aarch64.so.1 "$ROOT/lib/ld-linux-aarch64.so.1"
+[ -f "$E2STAGE/etc/mke2fs.conf" ] && cp "$E2STAGE/etc/mke2fs.conf" "$ROOT/etc/mke2fs.conf"
+ls -l "$ROOT/sbin/e2fsck" "$ROOT/sbin/tune2fs" "$ROOT/sbin/resize2fs" "$ROOT/lib/ld-linux-aarch64.so.1"
+echo "e2fsprogs arm64 in initramfs: e2fsck tune2fs resize2fs + libs"
 # Modem daemons rmtfs+tqftpserv (linux-msm) + oscaro-lp-vendor: build
 # static arm64 from source, cached in src/. Previously only copied from
 # PATH with a warn -> native build had none, modem never started in
@@ -822,10 +915,10 @@ for f in lib/firmware/qcom/a630_sqe.fw \
          lib/firmware/qca/crbtfw21.tlv lib/firmware/qca/crnv21.bin \
          lib/firmware/regulatory.db lib/firmware/regulatory.db.p7s \
          lib/firmware/ilitek/AB258_DS_ILI001.bin \
-         usr/sbin/rmtfs usr/sbin/tqftpserv usr/sbin/oscaro-lp-vendor; do
+         sbin/e2fsck sbin/tune2fs sbin/resize2fs lib/aarch64-linux-gnu/libext2fs.so.2 lib/aarch64-linux-gnu/libc.so.6 lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 usr/sbin/rmtfs usr/sbin/tqftpserv usr/sbin/oscaro-lp-vendor; do
   [ -s "$ROOT/$f" ] || { echo "ERROR firmware/initramfs file missing or empty: $f" >&2; exit 1; }
 done
-echo "firmware check OK: sqe ath10k qca regdb touch rmtfs tqftpserv lp-vendor present"
+echo "firmware check OK: sqe ath10k qca regdb touch e2fsprogs rmtfs tqftpserv lp-vendor present"
 HOSTCC="$(command -v cc || command -v gcc || true)"
 [ -n "$HOSTCC" ] || { echo "ERROR no host cc/gcc for LP synthetic test" >&2; exit 1; }
 "$HOSTCC" -O2 -Wall -Wextra -o "$SRC/oscaro-lp-vendor.host" "$REPO/initramfs/oscaro-lp-vendor.c" || {
@@ -877,7 +970,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.62.md" "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

@@ -529,10 +529,22 @@ echo "M5.50 userspace: bt/backlight/plasma-preset/gmobile written"
 cat > "$R/usr/local/sbin/oscaro-grow" <<'EOGROW'
 #!/bin/sh
 # oscaro-grow: grow root fs to full userdata partition (root)
+# M5.62 df verify: verdict if fs extends full partition
+# (no-space fix: apt must not hit "No space left" at 8G).
 df -h /
 resize2fs /dev/disk/by-partlabel/userdata
 echo "resize2fs rc=$?"
 df -h /
+PART_BYTES=$(blockdev --getsize64 /dev/disk/by-partlabel/userdata 2>/dev/null)
+DF_KB=$(df -k / 2>/dev/null | awk 'NR==2{print $2}')
+DF_BYTES=$((DF_KB * 1024))
+echo "oscaro-grow df verify partition_bytes=$PART_BYTES fs_bytes=$DF_BYTES"
+if [ -n "$PART_BYTES" ] && [ "$PART_BYTES" -gt 0 ] && \
+   [ "$DF_BYTES" -lt $((PART_BYTES * 95 / 100)) ]; then
+  echo "oscaro-grow ERROR userdata still not full size (no-space risk)"
+else
+  echo "oscaro-grow userdata full size OK"
+fi
 exit 0
 EOGROW
 chmod 755 "$R/usr/local/sbin/oscaro-grow"

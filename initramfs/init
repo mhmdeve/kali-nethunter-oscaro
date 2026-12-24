@@ -452,57 +452,91 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
     # DEVICE before first rw mount, then mount WITHOUT noload so the
     # journal replays after any unclean shutdown.
     export LD_LIBRARY_PATH=/lib/aarch64-linux-gnu
-    # M5.61 old userdata flashed -> stuck initramfs, no Phosh.
-    # Kernel: EXT4-fs (sda15): can't mount with data=, fs mounted
-    # w/o journal. Root cause: initramfs carries NO e2fsprogs
-    # (busybox only), so /sbin/e2fsck + /sbin/tune2fs above were
-    # absent-binary no-ops (rc ignored): journal never created,
-    # then mount data=ordered was rejected on the no-journal fs
-    # and boot fell to the initramfs shell. Fix: detect journal
-    # from the ext4 superblock directly (s_feature_compat at
-    # byte 1024+92=1116, has_journal=0x4, no tune2fs needed),
-    # mount WITHOUT journal-only opts (data=/commit=/barrier=)
-    # when no journal, retry plain then ro, log every verdict,
-    # and add the journal after mount via the rootfs's own
-    # tune2fs (below). Never stuck silent.
+    # M5.62 ext4 checksum errors + no journal (Hamza M5.61 log):
+    # mounted rw,noatime journal=0, rootfs tune2fs -j rc=1,
+    # resize ok, then EXT4-fs bad block bitmap checksum +
+    # dirblock_csum "Please run e2fsck -D" spam under systemd.
+    # Root cause: initramfs carried NO e2fsprogs, so no offline
+    # repair was possible before mount. M5.62 ships real arm64
+    # e2fsck/tune2fs/resize2fs + libs in the initramfs (setup
+    # fetches Debian bookworm arm64 debs, sha256-verified,
+    # fail-loud). Order, all OFFLINE before mount:
+    #   journal absent or e2fsck -p errors -> e2fsck -D -y
+    #   journal absent -> tune2fs -j, redetect superblock
+    #   resize2fs to full partition (userdata extends full)
+    #   mount data=ordered when journal present
+    # Journal detect: s_feature_compat byte 1024+92=1116,
+    # has_journal=0x4. Every step logged OSCARO M5.62.
     oscaro_has_journal() {
       _b=$(dd if=/dev/disk/by-partlabel/userdata bs=1 skip=1116 \
              count=1 2>/dev/null | od -An -tu1 2>/dev/null)
       _b=$(echo "$_b" | tr -d ' ')
       [ -n "$_b" ] && [ $((_b & 4)) -ne 0 ]
     }
-    if [ -x /sbin/e2fsck ]; then
-      echo "OSCARO M5.61 e2fsck -p userdata (preen, journal replay check)"
+    if oscaro_has_journal; then JOURNAL=1; else JOURNAL=0; fi
+    echo "OSCARO M5.62 userdata journal=$JOURNAL (pre-repair)" | tee /dev/kmsg
+    NEED_FSCK=0
+    if [ "$JOURNAL" != 1 ]; then
+      NEED_FSCK=1
+    elif [ -x /sbin/e2fsck ]; then
+      echo "OSCARO M5.62 e2fsck -p userdata (preen, journal replay check)"
       /sbin/e2fsck -p /dev/disk/by-partlabel/userdata > /tmp/e2fsck.log 2>&1
-      echo "OSCARO M5.61 e2fsck rc=$?"; cat /tmp/e2fsck.log
-    else
-      echo "OSCARO M5.61 no e2fsck in initramfs, fsck skipped (rootfs e2fsprogs used after mount)" | tee /dev/kmsg
+      FSCK_RC=$?
+      echo "OSCARO M5.62 e2fsck -p rc=$FSCK_RC" | tee /dev/kmsg; cat /tmp/e2fsck.log
+      # rc 0 clean, 1 corrected, 2 corrected+reboot advised:
+      # anything higher = errors left -> full offline repair.
+      [ "$FSCK_RC" -gt 2 ] && NEED_FSCK=1
     fi
-    if oscaro_has_journal; then
-      JOURNAL=1
-      MOUNT_OPTS="rw,noatime,data=ordered,barrier=1,commit=5"
-    else
-      JOURNAL=0
-      MOUNT_OPTS="rw,noatime"
-      if [ -x /sbin/tune2fs ]; then
-        echo "OSCARO M5.61 no journal, creating on-device (initramfs tune2fs -j)"
-        /sbin/tune2fs -j /dev/disk/by-partlabel/userdata > /tmp/tune2fs.log 2>&1
-        echo "OSCARO M5.61 tune2fs rc=$?"; cat /tmp/tune2fs.log; sync
-        if oscaro_has_journal; then
-          JOURNAL=1
-          MOUNT_OPTS="rw,noatime,data=ordered,barrier=1,commit=5"
-        fi
+    if [ "$NEED_FSCK" = 1 ]; then
+      if [ -x /sbin/e2fsck ]; then
+        echo "OSCARO M5.62 offline e2fsck -D -y userdata (checksum repair, may take a while)" | tee /dev/kmsg
+        /sbin/e2fsck -D -y /dev/disk/by-partlabel/userdata > /tmp/e2fsck.log 2>&1
+        echo "OSCARO M5.62 e2fsck -D -y rc=$?" | tee /dev/kmsg
+        tail -n 30 /tmp/e2fsck.log; sync
+      else
+        echo "OSCARO M5.62 ERROR no e2fsck in initramfs, checksum repair skipped" | tee /dev/kmsg
       fi
     fi
-    echo "OSCARO M5.61 userdata journal=$JOURNAL mount_opts=$MOUNT_OPTS" | tee /dev/kmsg
+    if ! oscaro_has_journal; then
+      JOURNAL=0
+      if [ -x /sbin/tune2fs ]; then
+        echo "OSCARO M5.62 no journal, creating offline (initramfs tune2fs -j)" | tee /dev/kmsg
+        /sbin/tune2fs -j /dev/disk/by-partlabel/userdata > /tmp/tune2fs.log 2>&1
+        echo "OSCARO M5.62 tune2fs -j rc=$?" | tee /dev/kmsg
+        cat /tmp/tune2fs.log; sync
+      else
+        echo "OSCARO M5.62 ERROR no tune2fs in initramfs, journal add skipped" | tee /dev/kmsg
+      fi
+      if oscaro_has_journal; then JOURNAL=1; fi
+    else
+      JOURNAL=1
+    fi
+    # Userdata extends full partition, offline, before systemd/apt
+    # can hit "No space left" (M5.51 mandb). No-op once full.
+    PART_BYTES=$(blockdev --getsize64 /dev/disk/by-partlabel/userdata 2>/dev/null)
+    echo "OSCARO M5.62 userdata partition_bytes=$PART_BYTES journal=$JOURNAL" | tee /dev/kmsg
+    if [ -x /sbin/resize2fs ]; then
+      /sbin/resize2fs /dev/disk/by-partlabel/userdata > /tmp/resize2fs.log 2>&1
+      echo "OSCARO M5.62 offline resize2fs rc=$?" | tee /dev/kmsg
+      cat /tmp/resize2fs.log; sync
+    else
+      echo "OSCARO M5.62 ERROR no resize2fs in initramfs, offline grow skipped" | tee /dev/kmsg
+    fi
+    if [ "$JOURNAL" = 1 ]; then
+      MOUNT_OPTS="rw,noatime,data=ordered,barrier=1,commit=5"
+    else
+      MOUNT_OPTS="rw,noatime"
+      echo "OSCARO M5.62 WARN journal still absent, mounting no-journal" | tee /dev/kmsg
+    fi
+    echo "OSCARO M5.62 userdata journal=$JOURNAL mount_opts=$MOUNT_OPTS" | tee /dev/kmsg
     MOUNTED=0
     for try_opts in "$MOUNT_OPTS" "rw,noatime" "ro,noatime"; do
       if mount -t ext4 -o "$try_opts" /dev/disk/by-partlabel/userdata /mnt/root 2>/tmp/mount-root.log; then
-        echo "OSCARO M5.61 userdata mounted opts=$try_opts journal=$JOURNAL" | tee /dev/kmsg
+        echo "OSCARO M5.62 userdata mounted opts=$try_opts journal=$JOURNAL" | tee /dev/kmsg
         MOUNTED=1
         break
       fi
-      echo "OSCARO M5.61 mount FAILED opts=$try_opts rc=$?" | tee /dev/kmsg
+      echo "OSCARO M5.62 mount FAILED opts=$try_opts rc=$?" | tee /dev/kmsg
       cat /tmp/mount-root.log
     done
     if [ "$MOUNTED" = 1 ]; then
@@ -565,6 +599,35 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
         df -h /mnt/root 2>/dev/null
       else
         echo "OSCARO M5.51 no resize2fs in rootfs, grow skipped"
+      fi
+      # M5.62 df verify: fs must extend (nearly) full partition,
+      # else apt hits "No space left" with free partition space.
+      # Compare df total vs partition bytes; retry online resize
+      # once if short, log verdict either way.
+      PART_BYTES=$(blockdev --getsize64 /dev/disk/by-partlabel/userdata 2>/dev/null)
+      DF_KB=$(df -k /mnt/root 2>/dev/null | awk 'NR==2{print $2}')
+      DF_BYTES=$((DF_KB * 1024))
+      echo "OSCARO M5.62 df verify partition_bytes=$PART_BYTES fs_bytes=$DF_BYTES" | tee /dev/kmsg
+      df -h /mnt/root 2>/dev/null
+      if [ -n "$PART_BYTES" ] && [ "$PART_BYTES" -gt 0 ] && \
+         [ "$DF_BYTES" -lt $((PART_BYTES * 95 / 100)) ]; then
+        echo "OSCARO M5.62 WARN fs smaller than partition, retrying online resize2fs" | tee /dev/kmsg
+        if [ -x /sbin/resize2fs ]; then
+          /sbin/resize2fs /dev/disk/by-partlabel/userdata > /tmp/resize2fs.log 2>&1
+          echo "OSCARO M5.62 online resize2fs retry rc=$?" | tee /dev/kmsg
+          cat /tmp/resize2fs.log; sync
+        fi
+        DF_KB=$(df -k /mnt/root 2>/dev/null | awk 'NR==2{print $2}')
+        DF_BYTES=$((DF_KB * 1024))
+        echo "OSCARO M5.62 df verify after retry fs_bytes=$DF_BYTES partition_bytes=$PART_BYTES" | tee /dev/kmsg
+        df -h /mnt/root 2>/dev/null
+        if [ "$DF_BYTES" -lt $((PART_BYTES * 95 / 100)) ]; then
+          echo "OSCARO M5.62 ERROR userdata still not full size (no-space risk), check resize2fs log above" | tee /dev/kmsg
+        else
+          echo "OSCARO M5.62 userdata full size OK" | tee /dev/kmsg
+        fi
+      else
+        echo "OSCARO M5.62 userdata full size OK" | tee /dev/kmsg
       fi
       # M5.14: zap into Kali rootfs firmware dir for GPU after switch
       mkdir -p /mnt/root/usr/lib/firmware/qcom 2>/dev/null
@@ -990,10 +1053,22 @@ EOUSB
       cat > /mnt/root/usr/local/sbin/oscaro-grow <<'EOGROW'
 #!/bin/sh
 # oscaro-grow: grow root fs to full userdata partition (root)
+# M5.62 df verify: verdict if fs extends full partition
+# (no-space fix: apt must not hit "No space left" at 8G).
 df -h /
 resize2fs /dev/disk/by-partlabel/userdata
 echo "resize2fs rc=$?"
 df -h /
+PART_BYTES=$(blockdev --getsize64 /dev/disk/by-partlabel/userdata 2>/dev/null)
+DF_KB=$(df -k / 2>/dev/null | awk 'NR==2{print $2}')
+DF_BYTES=$((DF_KB * 1024))
+echo "oscaro-grow df verify partition_bytes=$PART_BYTES fs_bytes=$DF_BYTES"
+if [ -n "$PART_BYTES" ] && [ "$PART_BYTES" -gt 0 ] && \
+   [ "$DF_BYTES" -lt $((PART_BYTES * 95 / 100)) ]; then
+  echo "oscaro-grow ERROR userdata still not full size (no-space risk)"
+else
+  echo "oscaro-grow userdata full size OK"
+fi
 exit 0
 EOGROW
       chmod 755 /mnt/root/usr/local/sbin/oscaro-grow
