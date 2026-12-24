@@ -288,13 +288,24 @@ static int td_parse_fw(const struct firmware *fw, struct td_area *app,
 		crc = get_unaligned_le32(d + 32);
 		if (off + 36 + len > fw->size)
 			return -EINVAL;
-		if (crc32(~0, d + 36, len) != crc)
+		/* Downstream zeroflash_parse_fw_image exact:
+		 * checksum == crc32(~0, content, length) ^ ~0.
+		 * Kernel crc32() does not invert at either end, so
+		 * the final ^ ~0 is required (M5.22 omitted it ->
+		 * every area failed -EBADMSG, fw parse -74).
+		 */
+		if ((crc32(~0, d + 36, len) ^ ~0) != crc)
 			return -EBADMSG;
-		if (!strcmp(id, "ROMBOOT_APP_CODE")) {
+		/* id_string is space-padded to 16 (APP_CONFIG + 6
+		 * spaces), not NUL-padded: downstream compares with
+		 * strncmp(id_string, ID, strlen(ID)) exact. strcmp
+		 * would miss APP_CONFIG/DISPLAY -> -EINVAL.
+		 */
+		if (!strncmp(id, "ROMBOOT_APP_CODE", 16)) {
 			app->data = d + 36; app->len = len;
-		} else if (!strcmp(id, "APP_CONFIG")) {
+		} else if (!strncmp(id, "APP_CONFIG", 10)) {
 			cfg->data = d + 36; cfg->len = len;
-		} else if (!strcmp(id, "DISPLAY")) {
+		} else if (!strncmp(id, "DISPLAY", 7)) {
 			disp->data = d + 36; disp->len = len;
 		}
 	}
