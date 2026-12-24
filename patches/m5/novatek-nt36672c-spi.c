@@ -226,8 +226,11 @@ static int nvt_check_chip(struct nt36672c *ts)
 		if (nvt_spi_read(ts, buf, sizeof(buf)))
 			continue;
 		dev_info(&ts->spi->dev,
-			 "chip id %02x %02x %02x %02x %02x %02x\n",
-			 buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
+			 "chip id %02x %02x %02x %02x %02x %02x reset_raw=%d irq_raw=%d\n",
+			 buf[1], buf[2], buf[3], buf[4], buf[5], buf[6],
+			 gpiod_get_raw_value_cansleep(ts->reset_gpio),
+			 ts->irq_gpio ?
+				gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1);
 		for (i = 0; i < 6; i++) {
 			if (mask[i] && buf[i + 1] != id[i])
 				break;
@@ -751,9 +754,11 @@ static int nvt_panel_prepared(struct drm_panel_follower *follower)
 	dev_info(&ts->spi->dev, "panel prepared: uploading touch FW\n");
 	/* reset physical active-low: assert, then release */
 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
-	usleep_range(5000, 6000);
-	gpiod_set_value_cansleep(ts->reset_gpio, 0);
 	usleep_range(10000, 11000);
+	gpiod_set_value_cansleep(ts->reset_gpio, 0);
+	/* M5.20: downstream nvt power-on waits ~50ms after reset
+	 * release before SPI; 10ms read chip-id 0x00. */
+	msleep(50);
 	nvt_eng_reset(ts);
 	nvt_check_chip(ts);
 	ret = nvt_upload(ts);

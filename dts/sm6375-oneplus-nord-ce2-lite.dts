@@ -402,6 +402,13 @@
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
+	/* M5.20: downstream controller owns qupv3_se2 pinctrl
+	 * (overlay-common:544-548), child only ts_int. CS gpio57 was
+	 * muxed qup02 while cs-gpios toggled it as GPIO: pin never
+	 * saw CS, MISO read 0x00. CS is GPIO now (downstream child
+	 * cs-gpio=<&tlmm 57>), CLK/MOSI/MISO stay qup02. */
+	pinctrl-names = "default";
+	pinctrl-0 = <&ts_spi_active &ts_cs_active>;
 	cs-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
 	/* M5.19: fitted touch IC is Novatek NT36672C, not Ilitek.
 	 * Device cmdline: oplus_bsp_tp_custom...:tp_nt36672c_tm.
@@ -412,7 +419,7 @@
 	touchscreen@0 {
 		compatible = "novatek,nf_nt36672c";
 		reg = <0>;
-		spi-max-frequency = <15000000>;
+		spi-max-frequency = <9600000>; /* M5.20: was 15MHz, chip-id read 0 */
 		/* M5.15 IRQ0 fix: overlay interrupts=<22 0x0> irq-gpio=<&tlmm 22
 		 * 0x2002> (:624-625) + ts_int_active pinctrl gpio22 input
 		 * bias-disable drive8 (:232-244) was missing in DTS, so pin
@@ -425,7 +432,7 @@
 		 * downstream nvt power_control drives gpio21 high. */
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_spi_active>;
+		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		wakeup-source;
 		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
 		firmware-name = "novatek/FW_NF_NT36672C_TIANMA.bin";
@@ -1105,12 +1112,21 @@
 	};
 
 	ts_spi_active: ts-spi-active-state {
-		/* gpio46 qup02 mosi state overlay-common:457-468 was
-		 * missing in M5.15 (only 45/56/57 muxed) */
-		pins = "gpio45", "gpio46", "gpio56", "gpio57";
+		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO qup02
+		 * (overlay-common:428-468). gpio57 CS excluded M5.20:
+		 * cs-gpios needs it as GPIO, qup02 mux disconnected it. */
+		pins = "gpio45", "gpio46", "gpio56";
 		function = "qup02";
 		drive-strength = <6>;
 		bias-disable;
+	};
+
+	ts_cs_active: ts-cs-active-state {
+		pins = "gpio57";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-disable;
+		output-high; /* CS idle high */
 	};
 
 	panel_pins: panel-pins-state {
