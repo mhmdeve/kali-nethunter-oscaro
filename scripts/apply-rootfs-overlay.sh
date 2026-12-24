@@ -62,6 +62,18 @@ RestartSec=5
 EOP
 mkdir -p "$R/etc/environment.d"; printf 'GLYCIN_DISABLE_SANDBOX=i-know-the-risks\n' > "$R/etc/environment.d/oscaro-glycin.conf"
 printf '[Manager]\nRuntimeWatchdogSec=0\nRebootWatchdogSec=0\n' > "$R/etc/systemd/system.conf.d/oscaro.conf"
+# M5.33 logind parity with initramfs/init (M5.15): power key must
+# not suspend (phosh locks, wake unproven); ignore idle too.
+mkdir -p "$R/etc/systemd/logind.conf.d"
+cat > "$R/etc/systemd/logind.conf.d/oscaro.conf" <<'EOL'
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+HandleLidSwitch=ignore
+IdleAction=ignore
+EOL
 printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' > "$R/etc/systemd/journald.conf.d/oscaro.conf"
 chmod 2755 "$R/var/log/journal" 2>/dev/null || chmod 755 "$R/var/log/journal"
 mkdir -p "$R/etc/systemd/system/graphical.target.wants" "$R/etc/systemd/system/multi-user.target.wants"

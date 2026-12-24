@@ -1,0 +1,35 @@
+dsi_phy_7nm: unwind PLL bias on vco_prepare failure (M5.33)
+
+Wake evidence: panel prepare completes but screen stays black;
+PLL lock fail / Lucid latch / dsi_err5 seen on the wake path.
+dsi_pll_7nm_vco_prepare() enables PLL bias (+slave) at entry,
+but its error path (vco_set_rate fail / PLL lock fail after
+CX/MX/GDSC collapse on DPMS-off) returned without disabling
+it. The clk framework never calls unprepare after a failed
+prepare, so pll_enable_cnt leaked +1 per failed wake and the
+bias/PLL state never unwound for the next attempt. Disable
+bias (slave first, reverse of enable) on error only; success
+keeps the bias hold that vco_unprepare drops.
+
+Carried in patches/oscaro-m5.14-kernel.patch for fresh trees
+and as an idempotent transform+assert in
+scripts/setup-and-build.sh for incremental trees. Do not
+apply this note separately on top of either.
+
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -533,6 +548,14 @@
+ 		writel(0x1, pll_7nm->slave->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);
+ 
+ error:
++	if (rc) {
++		/* M5.33: unwind PLL bias on prepare failure; the clk
++		 * framework never calls unprepare after a failed
++		 * prepare, so the bias count would leak per wake. */
++		if (pll_7nm->slave)
++			dsi_pll_disable_pll_bias(pll_7nm->slave);
++		dsi_pll_disable_pll_bias(pll_7nm);
++	}
+ 	return rc;
+ }
+ 

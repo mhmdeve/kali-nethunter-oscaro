@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.29 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.33 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.32"
+VER="${KVER}-oscaro-m5.33"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -200,6 +200,115 @@ else:
 PYEOF3
 grep -q "M5.30 always reprogram" "$K/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c" || {
   echo "ERROR dsi_phy_7nm M5.30 PLL reprogram missing" >&2; exit 1; }
+# M5.33 WAKE: dsi_pll_7nm_vco_prepare enables PLL bias (+slave)
+# but its error path (vco_set_rate fail / PLL lock fail after
+# CX/MX/GDSC collapse on DPMS-off) returned without disabling
+# it. The clk framework never calls unprepare after a failed
+# prepare, so pll_enable_cnt leaked +1 per failed wake and the
+# bias/PLL state never unwound. Disable bias (slave first,
+# reverse of enable) on error only; success keeps the bias
+# hold that vco_unprepare drops. Kernel patch carries it for
+# fresh trees; apply idempotently to incremental trees.
+python3 - "$K/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c" <<'PYEOF4'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("\twritel(0x1, pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);\n"
+       "\tif (pll_7nm->slave)\n"
+       "\t\twritel(0x1, pll_7nm->slave->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);\n"
+       "\n"
+       "error:\n"
+       "\treturn rc;\n"
+       "}\n")
+new = ("\twritel(0x1, pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);\n"
+       "\tif (pll_7nm->slave)\n"
+       "\t\twritel(0x1, pll_7nm->slave->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);\n"
+       "\n"
+       "error:\n"
+       "\tif (rc) {\n"
+       "\t\t/* M5.33: unwind PLL bias on prepare failure; the clk\n"
+       "\t\t * framework never calls unprepare after a failed\n"
+       "\t\t * prepare, so the bias count would leak per wake. */\n"
+       "\t\tif (pll_7nm->slave)\n"
+       "\t\t\tdsi_pll_disable_pll_bias(pll_7nm->slave);\n"
+       "\t\tdsi_pll_disable_pll_bias(pll_7nm);\n"
+       "\t}\n"
+       "\treturn rc;\n"
+       "}\n")
+if "M5.33: unwind PLL bias" in s:
+    print("dsi_phy_7nm PLL bias unwind already present")
+elif old in s:
+    open(p, "w").write(s.replace(old, new, 1))
+    print("dsi_phy_7nm vco_prepare error path disables PLL bias (M5.33)")
+else:
+    sys.exit("ERROR dsi_phy_7nm vco_prepare error block not recognised")
+PYEOF4
+grep -q "M5.33: unwind PLL bias" "$K/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c" || {
+  echo "ERROR dsi_phy_7nm M5.33 PLL bias unwind missing" >&2; exit 1; }
+# M5.33 WAKE instrumentation (log only): bridge pre_enable /
+# enable / post_disable ret codes in dmesg, to discriminate
+# phoc/key (no pre_enable) vs host power_on (PLL/Lucid) vs
+# host enable vs panel prepare on the next failed wake.
+# Failures already pr_err; these lines also log ret=0 success.
+python3 - "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" <<'PYEOF5'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "M5.33 bridge pre_enable" in s:
+    print("dsi_manager M5.33 bridge instrumentation already present")
+else:
+    pairs = [
+        ("\tret = dsi_mgr_bridge_power_on(bridge);\n",
+         "\tret = dsi_mgr_bridge_power_on(bridge);\n"
+         "\tpr_info(\"oscaro M5.33 bridge pre_enable power_on ret=%d\\n\", ret);\n"),
+        ("\tret = msm_dsi_host_enable(host);\n",
+         "\tret = msm_dsi_host_enable(host);\n"
+         "\tpr_info(\"oscaro M5.33 bridge enable host_enable ret=%d\\n\", ret);\n"),
+        ("\tret = msm_dsi_host_disable(host);\n",
+         "\tret = msm_dsi_host_disable(host);\n"
+         "\tpr_info(\"oscaro M5.33 bridge post_disable host_disable ret=%d\\n\", ret);\n"),
+        ("\tret = msm_dsi_host_power_off(host);\n",
+         "\tret = msm_dsi_host_power_off(host);\n"
+         "\tpr_info(\"oscaro M5.33 bridge post_disable power_off ret=%d\\n\", ret);\n"),
+    ]
+    for old, new in pairs:
+        if s.count(old) != 1:
+            sys.exit("ERROR dsi_manager block not recognised: %r" % old)
+        s = s.replace(old, new, 1)
+    open(p, "w").write(s)
+    print("dsi_manager bridge ret instrumentation added (M5.33)")
+PYEOF5
+for pat in "M5.33 bridge pre_enable" "M5.33 bridge enable" \
+           "M5.33 bridge post_disable host_disable" \
+           "M5.33 bridge post_disable power_off"; do
+  grep -q "$pat" "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" || {
+    echo "ERROR dsi_manager instrumentation missing: $pat" >&2; exit 1; }
+done
+echo "dsi_manager M5.33 bridge instrumentation assert OK"
+# M5.33 WAKE: prepare done but black = after prepare. Bridge
+# enable ret is always 0 (msm_dsi_host_enable cannot fail), so
+# log DSI CTRL (ENABLE|VID_MODE_EN) + STATUS0 (video engine
+# busy / error bits) readback right after op_mode_config.
+python3 - "$K/drivers/gpu/drm/msm/dsi/dsi_host.c" <<'PYEOF6'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "\tmsm_host->enabled = true;\n\treturn 0;\n"
+new = ("\tmsm_host->enabled = true;\n"
+       "\tpr_info(\"oscaro M5.33 host_enable ctrl=%08x status0=%08x\\n\",\n"
+       "\t\tdsi_read(msm_host, REG_DSI_CTRL),\n"
+       "\t\tdsi_read(msm_host, REG_DSI_STATUS0));\n"
+       "\treturn 0;\n")
+if "M5.33 host_enable" in s:
+    print("dsi_host M5.33 host_enable instrumentation already present")
+elif s.count(old) == 1:
+    open(p, "w").write(s.replace(old, new, 1))
+    print("dsi_host host_enable ctrl/status instrumentation added (M5.33)")
+else:
+    sys.exit("ERROR dsi_host host_enable block not recognised")
+PYEOF6
+grep -q "M5.33 host_enable" "$K/drivers/gpu/drm/msm/dsi/dsi_host.c" || {
+  echo "ERROR dsi_host M5.33 host_enable instrumentation missing" >&2; exit 1; }
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 # M5.27: fitted touch is ILI7807S (tp_judge_ic_match substring
@@ -268,7 +377,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.32.config)"
+log "Configuring kernel (oscaro-m5.33.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -419,7 +528,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.32.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.33.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned

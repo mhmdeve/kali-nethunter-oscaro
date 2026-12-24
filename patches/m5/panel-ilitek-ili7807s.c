@@ -35,11 +35,22 @@
  *      compression-mode after sleep-out, at the same position the
  *      standard sequence carries the PPS long-write)
  *
+ * M5.33 FLICKER interim 60Hz DFPS: colors/touch fixed (M5.32),
+ * static image stable, flicker only on update. llvmpipe (GPU
+ * disabled) cannot sustain 120Hz full-screen updates (8.33ms
+ * frame budget), so run the official DFPS 60Hz point: FR_sel
+ * page02 reg 0x1b 0x00->0x02 and vfp 40->2532 (vtotal
+ * 2492->4984), clock 399816kHz + h-timings unchanged
+ * (1337x4984 = 60Hz). CABC (0x55) deliberately unchanged,
+ * one variable. REVERT to 120Hz (FR_sel 0x00, vfp 40) when
+ * the GPU lands.
+ *
  * UNPROVEN on hardware: fitted panel variant (ILI7807S vs TD4377
  * alternate in the same tree), vddio/lab/ibb physical rails and
  * ENP/ENN bias sequencing (gpio53/99, oscar overlay-common:81-88,
- * 486-541,682-700), PPS insertion point, 120Hz-only mode (downstream
- * dfps 120/90/60/50/48/30 at :331 not implemented).
+ * 486-541,682-700), PPS insertion point, M5.33 60Hz interim mode
+ * (downstream dfps 120/90/60/50/48/30 at :331, other rates not
+ * implemented).
  */
 
 #include <linux/backlight.h>
@@ -269,7 +280,8 @@ static void ili7807s_init_post_pps(struct mipi_dsi_multi_context *ctx)
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xa7, 0x52);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xaa, 0x00);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x02);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x1b, 0x00);
+	/* M5.33 FR_sel=60Hz DFPS (was 0x00=120Hz, see header) */
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x1b, 0x02);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x04);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xbd, 0x01);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x00);
@@ -474,14 +486,37 @@ err_vddio:
 
 static int ili7807s_panel_enable(struct drm_panel *panel)
 {
+	int ret;
+
 	/* oplus,mdss-dsi-pre-bl-delay-ms = <30> (panel dtsi:302-303) */
 	msleep(30);
-	return backlight_enable(panel->backlight);
+	/*
+	 * M5.33 wake: prepare done but screen black, so the fault
+	 * is after prepare (bridge/host video, backlight, or DPU
+	 * frame). If brightness was left at 0 by the lock/dim
+	 * path, backlight_enable would faithfully write 0 and
+	 * wake black with video running: restore the downstream
+	 * default 1801. Log brightness + ret either way.
+	 */
+	if (panel->backlight &&
+	    !backlight_get_brightness(panel->backlight)) {
+		pr_info("ili7807s: enable brightness 0, restoring 1801\n");
+		panel->backlight->props.brightness = 1801;
+	}
+	ret = backlight_enable(panel->backlight);
+	pr_info("ili7807s: enable backlight brightness=%d ret=%d\n",
+		panel->backlight ?
+			backlight_get_brightness(panel->backlight) : -1,
+		ret);
+	return ret;
 }
 
 static int ili7807s_panel_disable(struct drm_panel *panel)
 {
-	return backlight_disable(panel->backlight);
+	int ret = backlight_disable(panel->backlight);
+
+	pr_info("ili7807s: disable backlight ret=%d\n", ret);
+	return ret;
 }
 
 static int ili7807s_panel_unprepare(struct drm_panel *panel)
@@ -514,10 +549,14 @@ static int ili7807s_panel_unprepare(struct drm_panel *panel)
 }
 
 /*
- * 1080x2412@120 (panel file :44-55):
- * htotal = 1080+120+20+117 = 1337, vtotal = 2412+40+4+36 = 2492
- * clock = 1337*2492*120 = 399816 kHz (pre-DSC pixel clock;
- * msm DSI adjusts the link clock for 8bpp DSC).
+ * 1080x2412, traced 120Hz timings (panel file :44-55):
+ * htotal = 1080+120+20+117 = 1337, clock 399816 kHz
+ * (pre-DSC pixel clock; msm DSI adjusts the link clock for
+ * 8bpp DSC).
+ * M5.33 interim 60Hz DFPS (see header): clock + h-timings
+ * unchanged, vfp 40->2532 so vtotal 2492->4984:
+ * 399816kHz / (1337*4984) = 60Hz. Revert vfp to 40 (and
+ * FR_sel to 0x00) when the GPU lands.
  */
 static const struct drm_display_mode ili7807s_mode = {
 	.clock = 399816,
@@ -526,9 +565,9 @@ static const struct drm_display_mode ili7807s_mode = {
 	.hsync_end = 1080 + 120 + 20,
 	.htotal = 1080 + 120 + 20 + 117,
 	.vdisplay = 2412,
-	.vsync_start = 2412 + 40,
-	.vsync_end = 2412 + 40 + 4,
-	.vtotal = 2412 + 40 + 4 + 36,
+	.vsync_start = 2412 + 2532, /* M5.33 vfp, 60Hz DFPS */
+	.vsync_end = 2412 + 2532 + 4,
+	.vtotal = 2412 + 2532 + 4 + 36, /* = 4984 */
 	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
 };
 

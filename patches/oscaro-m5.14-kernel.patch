@@ -120,6 +120,21 @@
  	/* Start PLL */
  	writel(BIT(0), pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
  
+@@ -533,6 +548,14 @@
+ 		writel(0x1, pll_7nm->slave->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);
+ 
+ error:
++	if (rc) {
++		/* M5.33: unwind PLL bias on prepare failure; the clk
++		 * framework never calls unprepare after a failed
++		 * prepare, so the bias count would leak per wake. */
++		if (pll_7nm->slave)
++			dsi_pll_disable_pll_bias(pll_7nm->slave);
++		dsi_pll_disable_pll_bias(pll_7nm);
++	}
+ 	return rc;
+ }
+ 
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
 @@ -328,6 +328,14 @@

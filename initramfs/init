@@ -226,8 +226,35 @@ done
 ls /sys/class/backlight/ /sys/class/graphics/fb0/ 2>/dev/null
 cat /sys/class/graphics/fb0/blank /sys/class/graphics/fb0/bits_per_pixel /sys/class/graphics/fb0/virtual_size 2>/dev/null
 # Keep display power: no runtime-PM autosuspend anywhere (panel/DSI idle test)
-for f in /sys/devices/platform/*/power/control /sys/class/graphics/fb0/device/power/control; do
+for f in /sys/devices/platform/*/power/control; do
   [ -e "$f" ] && echo on > "$f" 2>/dev/null
+done
+# M5.33 WAKE: explicit display-chain PM hold. The glob above
+# misses soc@0 children, so display-subsystem/dsi/phy/dispcc
+# could runtime-suspend on DPMS-off: CX/MX/GDSC collapse, PLL
+# lock fail / Lucid latch / dsi_err5. Wake prepare DOES
+# complete (LP DCS works) but screen stays black, so this
+# hold is preventive for the HS video/PLL path after
+# prepare, not the whole diagnosis. Hold the chain on (DTS:
+# display-subsystem@5e00000, display-controller@5e01000,
+# dsi@5e94000, phy@5e94400, clock-controller@5f00000) + fb0.
+# Log to console AND /dev/kmsg so `dmesg | grep "pm hold"`
+# shows exactly which nodes were held / missing.
+for f in \
+  /sys/devices/platform/soc@0/5e00000.display-subsystem/power/control \
+  /sys/devices/platform/soc@0/5e00000.display-subsystem/5e01000.display-controller/power/control \
+  /sys/devices/platform/soc@0/5e00000.display-subsystem/5e94000.dsi/power/control \
+  /sys/devices/platform/soc@0/5e00000.display-subsystem/5e94400.phy/power/control \
+  /sys/devices/platform/soc@0/5f00000.clock-controller/power/control \
+  /sys/class/graphics/fb0/device/power/control; do
+  if [ -e "$f" ]; then
+    echo on > "$f" 2>/dev/null
+    msg="OSCARO M5.33 pm hold on: $f = $(cat "$f" 2>/dev/null)"
+  else
+    msg="OSCARO M5.33 pm hold MISSING: $f"
+  fi
+  echo "$msg"
+  echo "$msg" > /dev/kmsg 2>/dev/null
 done
 echo -1 > /sys/module/kernel/parameters/consoleblank 2>/dev/null || true
 ( while true; do
