@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.63"
+VER="${KVER}-oscaro-m5.64"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -688,10 +688,24 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "org.freedesktop.NetworkManager" "$f" || { echo "ERROR M5.63 NM polkit missing in $f" >&2; exit 1; }
   grep -q "oscaro-perms.service" "$f" || { echo "ERROR M5.63 perms service missing in $f" >&2; exit 1; }
   grep -q 'ACTION=="add|change"' "$f" || { echo "ERROR M5.63 backlight udev add|change missing in $f" >&2; exit 1; }
-  grep -q "oscaro-phoc.ini" "$f" || { echo "ERROR M5.63 phoc scale ini missing in $f" >&2; exit 1; }
-  grep -q "scale = 2" "$f" || { echo "ERROR M5.63 phoc scale 2 missing in $f" >&2; exit 1; }
 done
-echo "M5.63 phosh slider/polkit-setuid/battery/cutout-scale OK"
+echo "M5.63 phosh slider/polkit-setuid/battery OK"
+# M5.64 Hamza: scale 2 scaled down everything, revert previous
+# DPI (stock phoc.ini 300%, ini removed, cutout kept); slider
+# still dead: gsd-power enabled+started, logind active session
+# (chvt 7/UtmpIdentifier), backlight uaccess+666, gsd essential.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "rm -f" "$f" && grep -q "oscaro-phoc.ini" "$f" || { echo "ERROR M5.64 phoc ini removal missing in $f" >&2; exit 1; }
+  if grep -q "scale = 2" "$f"; then echo "ERROR M5.64 scale=2 still in $f" >&2; exit 1; fi
+  grep -q "gsd-power.service" "$f" || { echo "ERROR M5.64 gsd-power missing in $f" >&2; exit 1; }
+  grep -q "gnome-settings-daemon" "$f" || { echo "ERROR M5.64 gsd essential missing in $f" >&2; exit 1; }
+  grep -q 'TAG+="uaccess"' "$f" || { echo "ERROR M5.64 backlight uaccess missing in $f" >&2; exit 1; }
+  grep -q "chmod 666" "$f" || { echo "ERROR M5.64 backlight 666 missing in $f" >&2; exit 1; }
+  grep -q "UtmpIdentifier=tty7" "$f" || { echo "ERROR M5.64 UtmpIdentifier missing in $f" >&2; exit 1; }
+  grep -q "chvt 7" "$f" || { echo "ERROR M5.64 chvt 7 missing in $f" >&2; exit 1; }
+  grep -q "gmobile" "$f" || { echo "ERROR M5.64 gmobile cutout lost in $f" >&2; exit 1; }
+done
+echo "M5.64 scale-revert + gsd-power/logind-session/uaccess slider OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -985,7 +999,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.63.md" "$REPO/docs/README-TEST-M5.62.md" "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.64.md" "$REPO/docs/README-TEST-M5.63.md" "$REPO/docs/README-TEST-M5.62.md" "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

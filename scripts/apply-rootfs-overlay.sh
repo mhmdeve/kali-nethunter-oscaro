@@ -32,10 +32,11 @@ export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=$HOME/.loc
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
 # M5.63 phosh on systemd user bus (private bus hid user
-# services/polkit agent, slider/battery tiles dead); phoc
-# scale-2 ini (300% made settings narrow). Fallback private.
+# services/polkit agent). M5.64 Hamza: scale 2 scaled down
+# EVERYTHING, revert previous DPI: stock phoc.ini only
+# (300% default), oscaro-phoc.ini removed every boot below,
+# gmobile cutout kept. Fallback private bus.
 PHOC_INI=/usr/share/phosh/phoc.ini
-[ -f /etc/phosh/oscaro-phoc.ini ] && PHOC_INI=/etc/phosh/oscaro-phoc.ini
 echo "phoc ini=$PHOC_INI backlight: $(ls -l /sys/class/backlight/*/brightness 2>&1)"
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -52,6 +53,14 @@ export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
+# M5.64 slider still dead in Phosh (Plasma/powerdevil works =
+# sysfs+DCS proven). Phosh slider chain needs gsd-power
+# (org.gnome.SettingsDaemon.Power.Screen) and/or logind
+# session SetBrightness; session script never started gsd.
+# Start it (user bus), log verdict, never block phosh.
+systemctl --user start gsd-power.service gsd-media-keys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
+systemctl --user --no-pager status gsd-power.service 2>&1 | head -5
+loginctl list-sessions --no-legend 2>&1 | head -5
 /usr/bin/squeekboard &
 echo "squeekboard pid $!"
 exec /usr/libexec/phosh
@@ -193,6 +202,8 @@ ExecStart=
 ExecStart=/usr/local/sbin/oscaro-session-launcher
 ExecStartPost=
 TTYPath=/dev/tty7
+UtmpIdentifier=tty7
+ExecStartPre=-/usr/bin/chvt 7
 TTYReset=no
 TTYVHangup=no
 TTYVTDisallocate=no
@@ -346,13 +357,15 @@ for f in /usr/lib/polkit-1/polkit-agent-helper-1 \
 done
 for b in /sys/class/backlight/*; do
   [ -e "$b/brightness" ] || continue
-  chgrp video "$b/brightness" 2>/dev/null; chmod 664 "$b/brightness" 2>/dev/null
-  ls -l "$b/brightness"; echo "$b cur=$(cat $b/brightness) max=$(cat $b/max_brightness)"
+  chgrp video "$b/brightness" 2>/dev/null; chmod 666 "$b/brightness" 2>/dev/null
+  ls -l "$b/brightness"; echo "$b type=$(cat $b/type 2>/dev/null) scale=$(cat $b/scale 2>/dev/null) cur=$(cat $b/brightness) max=$(cat $b/max_brightness)"
 done
 for d in /sys/class/power_supply/*; do
   [ -e "$d/uevent" ] && echo "-- $d" && grep -E "NAME|TYPE|STATUS|CAPACITY|PRESENT|ONLINE" "$d/uevent"
 done
 systemctl start polkit.service upower.service 2>/dev/null || true
+loginctl list-sessions --no-legend 2>&1 | head -5
+for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do loginctl show-session "$sid" -p Id -p Name -p Active -p Seat -p Type -p Class 2>&1; done
 upower -e 2>&1 | head -10
 EOPERMS
       chmod 755 "$R"/usr/local/sbin/oscaro-perms
@@ -372,15 +385,24 @@ EOPS
         "$R"/etc/systemd/system/multi-user.target.wants/oscaro-perms.service
       ln -sf /lib/systemd/system/polkit.service \
         "$R"/etc/systemd/system/multi-user.target.wants/polkit.service 2>/dev/null
-      # Alignment: phoc scale 2 (was 300% -> 360px logical,
-      # settings narrow/right), gmobile cutout json above.
-      mkdir -p "$R"/etc/phosh
-      cat > "$R"/etc/phosh/oscaro-phoc.ini <<'EOPHOC'
-[output:DSI-1]
-scale = 2
-rotate = normal
-EOPHOC
-      echo "M5.63 setuid/polkit/backlight/perms/phoc-scale written"
+      # M5.64 Hamza: scale 2 scaled down everything, revert
+      # previous DPI. Remove M5.63 ini, stock phoc.ini (300%),
+      # gmobile cutout json kept below.
+      rm -f "$R"/etc/phosh/oscaro-phoc.ini
+      # M5.64 slider deeper: phosh writes backlight via logind
+      # session (SetBrightness/TakeDevice, needs ACTIVE seat
+      # session; tty7 never VT-switched + seatd bypass = session
+      # inactive, Plasma powerdevil sysfs-direct worked) and/or
+      # gsd-power (never started). Fixes: chvt 7 + UtmpIdentifier
+      # in phosh.service drop-in, gsd-power user service enabled
+      # + started in session script, uaccess ACL + 666 sysfs so
+      # kali writes regardless of session/group cache.
+      printf 'SUBSYSTEM=="backlight", ACTION=="add|change", TAG+="uaccess", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod 666 /sys/class/backlight/%%k/brightness"\n' \
+        > "$R"/etc/udev/rules.d/99-oscaro-backlight.rules
+      mkdir -p "$R"/home/kali/.config/systemd/user/default.target.wants
+      ln -sf /usr/lib/systemd/user/gsd-power.service "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-power.service 2>/dev/null
+      ln -sf /usr/lib/systemd/user/gsd-media-keys.service "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-media-keys.service 2>/dev/null
+      echo "M5.64 scale-revert/gsd-power/uaccess written"
 cat > "$R/usr/share/plasma-mobile-device-presets/oneplus,nord-ce2-lite.conf" <<'EOPRESET'
 [Panels][Top]
 statusBarHeight=123
@@ -476,6 +498,13 @@ runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=u
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user status org.kde.Solid.PowerManagement 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
 for b in /sys/class/backlight/*; do [ -e "$b/brightness" ] && runuser -u kali -- test -w "$b/brightness" && echo "kali can write $b/brightness OK" || echo "kali CANNOT write $b/brightness"; done
+echo "== gsd-power (phosh slider) =="
+dpkg -l gnome-settings-daemon 2>/dev/null | grep '^ii' || echo "MISSING gnome-settings-daemon: oscaro-fix-bt-brightness"
+ls -l /usr/lib/systemd/user/gsd-power.service 2>&1
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user status gsd-power.service --no-pager 2>&1 | head -8
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus gdbus call --session --dest org.gnome.SettingsDaemon.Power --object-path /org/gnome/SettingsDaemon/Power --method org.freedesktop.DBus.Properties.Get org.gnome.SettingsDaemon.Power.Screen Brightness 2>&1
+for b in /sys/class/backlight/*; do [ -e "$b/type" ] && echo "$b type=$(cat $b/type) scale=$(cat $b/scale 2>/dev/null)"; done
+for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do loginctl show-session "$sid" -p Id -p Name -p Active -p Seat -p Type -p Class 2>&1; done
 echo "== setuid/polkit =="; ls -l /usr/lib/polkit-1/polkit-agent-helper-1 /usr/bin/sudo /usr/bin/pkexec 2>&1
 cat /etc/polkit-1/rules.d/49-oscaro-kali.rules 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1; loginctl show-session $(loginctl list-sessions --no-legend 2>/dev/null | awk 'NR==1{print $1}') -p Active -p Seat -p Type 2>&1
@@ -506,7 +535,7 @@ apt-get update || echo "WARN apt update failed (clock/index), trying install any
 # org.kde.Solid.PowerManagement) timed out starting without
 # it (--no-install-recommends dropped the Recommends).
 export DEBIAN_FRONTEND=noninteractive
-for pkg in bluez powerdevil rfkill upower polkitd; do
+for pkg in bluez powerdevil rfkill upower polkitd gnome-settings-daemon; do
   echo "== install $pkg =="
   apt-get install -y --no-install-recommends "$pkg" || {
     echo "WARN $pkg install failed, dpkg configure + retry"
@@ -527,7 +556,7 @@ for pkg in plasma-keyboard maliit-keyboard; do
 done
 [ -n "$kb" ] && echo "keyboard OK: $kb" || echo "WARN no on-screen keyboard installed (optional, BT/slider unaffected)"
 fail=""
-for pkg in bluez powerdevil rfkill upower polkitd; do
+for pkg in bluez powerdevil rfkill upower polkitd gnome-settings-daemon; do
   dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' || fail="$fail $pkg"
 done
 [ -n "$fail" ] && { echo "ERROR essential still missing:$fail - check date/WiFi, rerun" >&2; exit 1; }
