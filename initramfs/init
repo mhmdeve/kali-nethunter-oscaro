@@ -963,7 +963,10 @@ systemctl start bluetooth.service 2>/dev/null
 hciconfig -a 2>/dev/null || bluetoothctl show 2>&1
 bluetoothctl power on 2>&1
 [ "$1" = "--scan" ] && timeout 15 bluetoothctl scan on 2>&1
-echo "== dmesg =="; dmesg | grep -iE "hci|bluetooth|qca|wcn3990|crbtfw|crnv" | tail -30
+echo "== serdev/uart =="; ls -l /sys/bus/serial/devices/ /dev/ttyHS* 2>&1; cat /sys/kernel/debug/gpio 2>/dev/null | grep -iE "gpio-69|swctrl|bluetooth"
+echo "== regulators =="; grep -iE "l2|l9|l16|l21|l23|s5" /sys/kernel/debug/regulator/regulator_summary 2>/dev/null | head -20
+echo "== journal =="; journalctl -u bluetooth.service --no-pager -n 30 2>&1
+echo "== dmesg =="; dmesg | grep -iE "hci|bluetooth|qca|wcn3990|crbtfw|crnv|4a84000|ttyHS" | tail -40
 EOBT
       cat > "/mnt/root/usr/local/sbin/oscaro-brightness" <<'EOBL'
 #!/bin/sh

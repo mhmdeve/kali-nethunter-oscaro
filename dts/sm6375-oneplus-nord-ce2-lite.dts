@@ -232,8 +232,10 @@
 			regulator-max-microvolt = <2040000>;
 		};
 		pm6125_l2: l2 {
-			regulator-min-microvolt = <1170000>;
+			/* M5.65 exact downstream bt/icnss config */
+			regulator-min-microvolt = <1304000>;
 			regulator-max-microvolt = <1304000>;
+			regulator-allow-set-load;
 		};
 		pm6125_l3: l3 {
 			regulator-min-microvolt = <1100000>;
@@ -262,8 +264,10 @@
 			regulator-max-microvolt = <1304000>;
 		};
 		pm6125_l9: l9 {
-			regulator-min-microvolt = <1504000>;
-			regulator-max-microvolt = <2000000>;
+			/* M5.65 exact downstream bt/icnss config */
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
 		};
 		pm6125_l10: l10 {
 			regulator-min-microvolt = <1620000>;
@@ -293,8 +297,10 @@
 			regulator-max-microvolt = <3544000>;
 		};
 		pm6125_l16: l16 {
-			regulator-min-microvolt = <1620000>;
-			regulator-max-microvolt = <1980000>;
+			/* M5.65 exact downstream bt/icnss config */
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
 		};
 		pm6125_l18: l18 {
 			regulator-min-microvolt = <830000>;
@@ -309,8 +315,10 @@
 			regulator-max-microvolt = <3304000>;
 		};
 		pm6125_l21: l21 {
-			regulator-min-microvolt = <3000000>;
+			/* M5.65 exact downstream bt/icnss config */
+			regulator-min-microvolt = <3312000>;
 			regulator-max-microvolt = <3312000>;
+			regulator-allow-set-load;
 		};
 		pm6125_l22: l22 {
 			regulator-min-microvolt = <2704000>;
@@ -318,8 +326,10 @@
 			regulator-allow-set-load;
 		};
 		pm6125_l23: l23 {
-			regulator-min-microvolt = <3000000>;
+			/* M5.65 exact downstream bt/icnss config */
+			regulator-min-microvolt = <3312000>;
 			regulator-max-microvolt = <3312000>;
+			regulator-allow-set-load;
 		};
 		pm6125_l24: l24 {
 			regulator-min-microvolt = <2704000>;
@@ -796,7 +806,6 @@
 		vddxo-supply = <&pm6125_l16>;
 		vddrf-supply = <&pm6125_l2>;
 		vddch0-supply = <&pm6125_l23>;
-		vddch1-supply = <&pm6125_l21>;
 		firmware-name = "crnv21.bin";
 		max-speed = <3200000>;
 	};
