@@ -55,8 +55,17 @@ start_wdt
 # :1087-1091), vendor erofs logical in super. Extract FIRST,
 # before banner/USB/modem. Read-only throughout.
 mkdir -p /lib/firmware/qcom /dev/disk/by-partlabel /mnt/vendor
+# M5.46: zap complete = ALL split PIL files non-empty
+# (proprietary-files:1087-1091). mdt alone cannot load; a partial
+# copy must not short-circuit extraction or set GPU_OK.
+oscaro_zap_complete() {
+  for z in mdt elf b00 b01 b02; do
+    [ -s "/lib/firmware/qcom/a615_zap.$z" ] || return 1
+  done
+  return 0
+}
 oscaro_extract_zap() {
-  [ -f /lib/firmware/qcom/a615_zap.mdt ] && return 0
+  oscaro_zap_complete && return 0
   for i in $(seq 1 20); do
     for b in /sys/class/block/sd*; do
       pn=$(sed -n 's/^PARTNAME=//p' "$b/uevent" 2>/dev/null)
@@ -110,17 +119,15 @@ oscaro_extract_zap() {
   done
   echo "OSCARO M5.42 zap: all split files present" | tee /dev/kmsg
 }
-# M5.43 GPU A/B GATE: M5.41 (first build where LP fix could actually
-# extract zap) rebooted ~1-2min in, during dmesg replay from root
-# shell. Prime suspect is first-ever zap load / Adreno hw init /
-# msm rebind (M5.39 loading died+reboot was GPU fault; M5.40 zap
-# absent + pixman was stable). Default OFF: no zap extract, no
-# rebind, GPU absent, pixman phosh = proven stable path. If M5.43
-# default still reboots, GPU is exonerated and pstore above says why.
-# Enable GPU test with oscaro.gpu=1 in setup CMDLINE, one word.
+# M5.46 GPU ON BY DEFAULT: setup adds oscaro.gpu=1 to cmdline and
+# gpu+gmu status=okay in DT unless OSCARO_GPU=0 (escape to M5.45
+# pixman). M5.45 proved clean boot/no flicker but slow software
+# render. Zap path exact: M5.44 LP offset (target_data absolute),
+# vendor erofs extract, all split files required, msm rebind if
+# DRM probed before zap landed, GPU_OK gate before freedreno.
 GPU_ENABLE=0
 case " $(cat /proc/cmdline) " in *" oscaro.gpu=1 "*) GPU_ENABLE=1;; esac
-echo "OSCARO M5.43 GPU_ENABLE=$GPU_ENABLE (oscaro.gpu=1 to enable zap/GPU)" | tee /dev/kmsg
+echo "OSCARO M5.46 GPU_ENABLE=$GPU_ENABLE (default on via cmdline, OSCARO_GPU=0 build to disable)" | tee /dev/kmsg
 if [ "$GPU_ENABLE" = 1 ]; then
   oscaro_extract_zap
   echo "OSCARO M5.36 zap extract rc=$? uptime=$(cat /proc/uptime)" | tee /dev/kmsg
@@ -253,13 +260,14 @@ cat $LOG
 # metadata helper, loop-mount erofs ro, copy zap. Adreno zap init
 # retries until loaded (a6xx_zap_shader_init static loaded flag), so
 # init-time copy is in time for first GPU use. Read-only throughout.
-[ "$GPU_ENABLE" = 1 ] && { [ -f /lib/firmware/qcom/a615_zap.mdt ] || oscaro_extract_zap; }
+[ "$GPU_ENABLE" = 1 ] && { oscaro_zap_complete || oscaro_extract_zap; }
 ls -lh /lib/firmware/qcom/a615_zap.mdt /lib/firmware/qcom/a630_sqe.fw 2>&1
 # M5.36: if DRM probed before zap landed, gpu=NULL for the whole
 # boot (adreno_load_gpu once at bind) and phoc gles2 sticks.
 # Rebind msm once now zap is present, still in initramfs pre-phosh.
+# M5.46: rebind/GPU_OK only with zap COMPLETE (all split files).
 GPU_OK=0
-if [ "$GPU_ENABLE" = 1 ] && [ -f /lib/firmware/qcom/a615_zap.mdt ]; then
+if [ "$GPU_ENABLE" = 1 ] && oscaro_zap_complete; then
   if dmesg | grep -q "gpu hw init failed"; then
     echo "OSCARO M5.36 zap present but GPU failed earlier, rebinding msm DRM" | tee /dev/kmsg
     FAILS_BEFORE=$(dmesg | grep -c "gpu hw init failed")

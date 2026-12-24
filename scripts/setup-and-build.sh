@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.45"
+VER="${KVER}-oscaro-m5.46"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -466,22 +466,24 @@ grep -q "DRM_PANEL_ILITEK_ILI7807S" "$K/drivers/gpu/drm/panel/Kconfig" || {
 log "Installing oscaro DTS"
 copy_if_changed "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
    "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dts"
-# M5.45: GPU DT gate. Default disabled (proven clean M5.32; M5.44
-# phoc/GTK still opened card1 -> zap -2 -> fault storm despite
-# renderD128 MODE=0000 + pixman). OSCARO_GPU=1 flips gpu+gmu to
-# okay in the kernel-tree copy only and adds oscaro.gpu=1 below.
-# Normalize every build so a previous GPU build cannot leak.
+# M5.46: GPU DT gate, ON by default. M5.45 (GPU disabled) booted
+# clean, no flicker, but pixman software render is slow (Hamza).
+# Zap exact path now: M5.44 LP offset fix (target_data absolute,
+# synthetic-tested) + init extracts all a615_zap split files from
+# vendor erofs + msm rebind + GPU_OK gate before freedreno.
+# OSCARO_GPU=0 is the escape: gpu+gmu disabled, no oscaro.gpu=1.
+# Normalize every build so a previous gate choice cannot leak.
 KDTS="$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dts"
-if [ "${OSCARO_GPU:-0}" = 1 ]; then GPU_DT=okay; else GPU_DT=disabled; fi
-sed -i "s/status = \"\(okay\|disabled\)\"; \/\* M5.45 GPU off/status = \"$GPU_DT\"; \/* M5.45 GPU off/; s/status = \"\(okay\|disabled\)\"; \/\* M5.45 with gpu/status = \"$GPU_DT\"; \/* M5.45 with gpu/" "$KDTS"
-grep -q "status = \"$GPU_DT\"; /\* M5.45 GPU off" "$KDTS" || { echo "ERROR M5.45 gpu DT gate" >&2; exit 1; }
-grep -q "status = \"$GPU_DT\"; /\* M5.45 with gpu" "$KDTS" || { echo "ERROR M5.45 gmu DT gate" >&2; exit 1; }
-echo "M5.45 GPU DT status=$GPU_DT (OSCARO_GPU=1 to enable)"
+if [ "${OSCARO_GPU:-1}" = 0 ]; then GPU_DT=disabled; else GPU_DT=okay; fi
+sed -i "s/status = \"\(okay\|disabled\)\"; \/\* M5.46 GPU on/status = \"$GPU_DT\"; \/* M5.46 GPU on/; s/status = \"\(okay\|disabled\)\"; \/\* M5.46 with gpu/status = \"$GPU_DT\"; \/* M5.46 with gpu/" "$KDTS"
+grep -q "status = \"$GPU_DT\"; /\* M5.46 GPU on" "$KDTS" || { echo "ERROR M5.46 gpu DT gate" >&2; exit 1; }
+grep -q "status = \"$GPU_DT\"; /\* M5.46 with gpu" "$KDTS" || { echo "ERROR M5.46 gmu DT gate" >&2; exit 1; }
+echo "M5.46 GPU DT status=$GPU_DT (default on, OSCARO_GPU=0 to disable)"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.45.config)"
+log "Configuring kernel (oscaro-m5.46.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -692,12 +694,13 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.45.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.46.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
-# GPU off by default in DT (M5.45); OSCARO_GPU=1 build adds oscaro.gpu=1.
+# M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
+# zap + rebind. OSCARO_GPU=0 omits it (DT disabled above, pixman).
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=7 printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
-[ "${OSCARO_GPU:-0}" = 1 ] && CMDLINE="$CMDLINE oscaro.gpu=1"
+[ "${OSCARO_GPU:-1}" = 0 ] || CMDLINE="$CMDLINE oscaro.gpu=1"
 # Standard names only, overwritten each build. Remove old versioned
 # images so out/ holds exactly one boot/vendor_boot (stale m5.14 pick bug).
 rm -f "$OUT"/boot-oscaro-*.img "$OUT"/vendor_boot-oscaro-*.img
