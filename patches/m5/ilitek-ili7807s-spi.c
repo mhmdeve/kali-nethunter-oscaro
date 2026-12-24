@@ -69,7 +69,17 @@
  *    ili7807s.h:261-263,309,324): panel-coords 4320x9648 makes
  *    position_high_resolution true (ili7807s_qcom.c:3849-3853), so
  *    demo packet is 72 bytes, id 0x5B, 10 points of 5 bytes at
- *    offset 3: x=be16, y=be16, touch_major; 0xFF.. = no contact.
+ *    offset 4 (1 id byte + P5_X_DEMO_MODE_PACKET_INFO_LEN=3,
+ *    ili7807s.h:262; ili_report_ap_mode reads x at
+ *    buf[5*i+1+3], y at buf[5*i+3+3], major at buf[5*i+3+5],
+ *    ili7807s_qcom.c:1235-1261): x=be16, y=be16, touch_major;
+ *    0xFF.. = no contact. M5.17 used offset 3, shifting every
+ *    coordinate by one byte -- garbage/rotated touch on device.
+ *    No swap/invert downstream: common driver reports points.x/y
+ *    straight to ABS_MT_POSITION_X/Y with abs max = panel-coords
+ *    (touchpanel_common_driver.c:413-414,1569-1572,2089-2109);
+ *    overlay ilitek@1 has no swap/invert properties. We only
+ *    scale panel pixels -> display pixels.
  *    Last byte is a negated-sum checksum over the rest
  *    (ili7807s_qcom.c:731-741). Core >= 1.4.3.0 + report-by-pixel
  *    means coordinates are already panel pixels (trans_xy,
@@ -742,6 +752,7 @@ static int ili_report(struct ili7807s *ts, const u8 *buf)
 	bool hi = buf[0] == ILI_REPORT_ID_HI;
 	unsigned int len = hi ? ILI_REPORT_LEN : ILI_REPORT_LEN_LO;
 	int i, contacts = 0;
+	u32 first_x = 0, first_y = 0;
 
 	if (buf[0] != ILI_REPORT_ID_HI && buf[0] != ILI_REPORT_ID_LO) {
 		dev_warn_ratelimited(&ts->spi->dev, "unknown report id %02x: %*ph\n",
@@ -763,7 +774,8 @@ static int ili_report(struct ili7807s *ts, const u8 *buf)
 		bool down;
 
 		if (hi) {
-			p = buf + 3 + 5 * i;
+			/* id byte + 3 info bytes, then 5-byte points */
+			p = buf + 4 + 5 * i;
 			down = !(p[0] == 0xff && p[1] == 0xff &&
 				 p[2] == 0xff && p[3] == 0xff);
 			x = (p[0] << 8) | p[1];
@@ -786,6 +798,10 @@ static int ili_report(struct ili7807s *ts, const u8 *buf)
 		contacts++;
 		x = min(x * ts->size_x / ts->panel_x, ts->size_x - 1);
 		y = min(y * ts->size_y / ts->panel_y, ts->size_y - 1);
+		if (contacts == 1) {
+			first_x = x;
+			first_y = y;
+		}
 		major = min_t(unsigned int, major, ILI_TOUCH_MAJOR_MAX);
 		input_report_abs(ts->input, ABS_MT_POSITION_X, x);
 		input_report_abs(ts->input, ABS_MT_POSITION_Y, y);
@@ -796,9 +812,11 @@ static int ili_report(struct ili7807s *ts, const u8 *buf)
 	input_mt_report_pointer_emulation(ts->input, true);
 	input_sync(ts->input);
 	ts->report_count++;
-	if (log_reports || ts->report_count <= 5)
-		dev_info(&ts->spi->dev, "report #%llu id=%02x contacts=%d: %*ph\n",
-			 ts->report_count, buf[0], contacts, 24, buf);
+	if (log_reports || ts->report_count <= 20)
+		dev_info(&ts->spi->dev,
+			 "report #%llu id=%02x contacts=%d first=%u,%u: %*ph\n",
+			 ts->report_count, buf[0], contacts, first_x, first_y,
+			 24, buf);
 	return 0;
 }
 

@@ -1,8 +1,9 @@
 # Color bars diagnostic — magenta lockscreen (M5.16 still pink + flicker boxes)
 
 M5.17: PPS (vendor 0x17 + standard 0x0a + selector 1) moved after
-display-on, LP — see HARDWARE-MAP.md display section. If still
-pink/flicker, run bars below; next variable is DSC MULTIPLEX bit.
+display-on, LP — still pink on device. M5.18: invented DSC
+MULTIPLEX soft-slice bit dropped (patch + in-place revert for
+incremental trees). If still pink/flicker, run bars below.
 
 ## First suspect: stale image flashed (fixed in flash.sh)
 

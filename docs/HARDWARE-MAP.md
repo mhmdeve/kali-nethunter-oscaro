@@ -28,9 +28,11 @@ protocol-level items are marked unknown, not guessed.
   OK. M5.17 moves PPS+compression after display-on, LP (oplus
   on-command :163-239 has no PPS — downstream host sends it after
   panel enable; bl-dsc-cmd-state LP :314; sw43408 precedent).
-  If still magenta/flicker: drop soft-slice MULTIPLEX bit
-  (invented M5.9, upstream sets it only for DSC merge topology),
-  then `oscaro-color-bars` photo decides transform.
+  M5.17 PPS-after-display-on still pink. M5.18 drops the
+  soft-slice MULTIPLEX bit (invented M5.9, upstream sets it only
+  for DSC merge topology; setup script reverts it in existing
+  incremental trees too). If still magenta/flicker, or width
+  regresses, `oscaro-color-bars` photo decides transform.
 - Two on-commands: `qcom,mdss-dsi-on-command` (with vendor PPS) and
   `qcom,oplus-mdss-dsi-on-command` (no PPS; our driver base + inserted PPS).
 - State: Phosh lockscreen full-width (M5.14+), magenta, jerky llvmpipe
@@ -63,9 +65,13 @@ protocol-level items are marked unknown, not guessed.
   0x20700 (MP/GESTURE blocks not uploaded in AP mode), per-block
   MSB-CRC32 + HW DMA CRC verify, code reset 0x40040=0xAE.
   Core 1.6.0.0, protocol 5.6.0, report-by-pixel.
-- Report: 72 B id 0x5B, 10x5 B points at offset 3 (x/y be16 panel
-  pixels, major), negated-sum checksum; scaled to 1080x2412 input.
-  43 B id 0x5A low-res format decoded as fallback.
+- Report: 72 B id 0x5B, 10x5 B points at offset 4 (id byte + 3
+  info bytes; x/y be16 panel pixels, major), negated-sum
+  checksum; scaled to 1080x2412 input. 43 B id 0x5A low-res
+  format decoded as fallback. M5.17 offset 3 = one-byte shift =
+  rotated/garbage touch on device; fixed M5.18. No swap/invert
+  downstream (common driver straight to ABS_MT_POSITION_X/Y,
+  abs max panel-coords; overlay has no swap/invert props).
 - Build is automatic: `setup-and-build.sh` fetches
   `oscar-21707-tp.dtsi` from OnePlusOSS once into
   `src/firmware-cache/` (gitignored), runs
@@ -81,15 +87,15 @@ protocol-level items are marked unknown, not guessed.
 ## Keys — exact mapping (21707)
 
 - Power: PM6125 PON pwrkey = KEY_POWER (mainline pm6125.dtsi:52-60).
-- Volume Up: pmr735a gpio1 (overlay-common:56-64; node named vol_down,
-  code KEY_VOLUMEUP is authoritative).
-- Volume Down: PON resin (overlay-common:96-100, KEY_VOLUMEDOWN).
-- The 21141-21341 overlay flips both codes but is dtsi_no 21141, not
-  Hamza's 21707 — do not apply. M5.16 swaps our codes to the above.
-- All three IRQs fire on device (pwrkey/resin/vol in /proc/interrupts).
-  No visible vol response on lockscreen = userspace (no audio/gsd),
-  verify with evtest. Power wake = Phosh blank/unblank or panel
-  re-prepare, not PON DT (logind HandlePowerKey=ignore, phosh locks).
+- Volume Down: pmr735a gpio1 (overlay-common:56-64 node vol_down /
+  label volume_down, but code KEY_VOLUMEUP there is flipped).
+- Volume Up: PON resin (overlay-common:96-100 code KEY_VOLUMEDOWN,
+  also flipped).
+- The 21141-21341 overlay flips both codes back to physical.
+  M5.16 followed overlay-common codes; M5.17 device test volume
+  inverted (dummy output), so M5.18 swaps back to physical above.
+- All three IRQs fire on device; volume dummy output shows in
+  Phosh. Power wake works (M5.16 video).
 
 ## Cameras — mapped, no mainline path yet
 

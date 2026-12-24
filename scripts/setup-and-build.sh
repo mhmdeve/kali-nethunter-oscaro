@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.17 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.18 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.17"
+VER="${KVER}-oscaro-m5.18"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -88,6 +88,27 @@ log "Applying oscaro kernel patch + panel/touch drivers"
 if ! grep -q slice_per_pkt "$K/include/drm/drm_mipi_dsi.h"; then
   (cd "$K" && patch -p1 < "$REPO/patches/oscaro-m5.14-kernel.patch")
 fi
+# M5.18: drop the invented M5.9 DSC MULTIPLEX soft-slice bit (pink
+# next variable). The patch above no longer adds it, but an existing
+# incremental tree already has it and the patch is skipped there --
+# revert that one hunk in place, idempotently, no clean build.
+python3 - "$K/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("\tif (dpu_encoder_use_dsc_merge(enc_master->parent) ||\n"
+       "\t    dsc->slice_count > num_dsc)\n"
+       "\t\tdsc_common_mode |= DSC_MODE_MULTIPLEX; /* M5.9 soft slices */\n")
+new = ("\tif (dpu_encoder_use_dsc_merge(enc_master->parent))\n"
+       "\t\tdsc_common_mode |= DSC_MODE_MULTIPLEX;\n")
+if old in s:
+    open(p, "w").write(s.replace(old, new))
+    print("reverted DSC MULTIPLEX soft-slice hunk (M5.18)")
+elif new in s:
+    print("DSC MULTIPLEX already upstream-only")
+else:
+    sys.exit("ERROR: dpu_encoder DSC MULTIPLEX block not recognised")
+PYEOF
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 log "Installing oscaro DTS"
@@ -97,7 +118,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.17.config)"
+log "Configuring kernel (oscaro-m5.18.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -252,7 +273,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.17.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.18.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned

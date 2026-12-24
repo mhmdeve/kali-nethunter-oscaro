@@ -36,20 +36,6 @@
  		.zapfw = "a615_zap.mdt",
  		.a6xx = &(const struct a6xx_info) {
  			.hwcg = a615_hwcg,
---- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-+++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-@@ -2044,8 +2044,9 @@
- 	dsc_common_mode = 0;
- 	if (num_dsc > 1)
- 		dsc_common_mode |= DSC_MODE_SPLIT_PANEL;
--	if (dpu_encoder_use_dsc_merge(enc_master->parent))
--		dsc_common_mode |= DSC_MODE_MULTIPLEX;
-+	if (dpu_encoder_use_dsc_merge(enc_master->parent) ||
-+	    dsc->slice_count > num_dsc)
-+		dsc_common_mode |= DSC_MODE_MULTIPLEX; /* M5.9 soft slices */
- 	if (enc_master->intf_mode == INTF_MODE_VIDEO)
- 		dsc_common_mode |= DSC_MODE_VIDEO;
- 
 --- a/drivers/gpu/drm/msm/dsi/dsi_host.c
 +++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
 @@ -166,6 +166,7 @@

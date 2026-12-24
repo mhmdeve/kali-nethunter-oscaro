@@ -9,8 +9,12 @@
  *    holi-pmic-overlay-pm6125.dtsi (PM6125+PMR735A+PMK8350, PMK8350 SID 0),
  *    display/dsi-panel-oplus21707-*.dtsi (1080x2412@120),
  *    blair.dtsi cont_splash_region 0x85200000 size 0xc00000,
- *    oscar overlay-common:52-64,96-100 (21707, no 21341 flip):
- *    pmr735a gpio1 = KEY_VOLUMEUP, pon resin = KEY_VOLUMEDOWN,
+ *    oscar overlay-common:52-64,96-100 codes are flipped vs the
+ *    physical buttons (node vol_down/gpio1 carries KEY_VOLUMEUP,
+ *    pon resin KEY_VOLUMEDOWN); 21141-21341 overlay flips both
+ *    back, and Hamza device test M5.17 (volume dummy output,
+ *    inverted) confirms: pmr735a gpio1 = KEY_VOLUMEDOWN,
+ *    pon resin = KEY_VOLUMEUP,
  *    ramoops 0xE9700000 size 0x600000, removed_mem 0xc0000000 size 0x8800000.
  *  - Upstream sm6375.dtsi (reserved-memory, usb@4e00000, sdhc_2@4784000,
  *    wcn3990 wifi node) and pm6125/pmk8350/pmr735a dtsi.
@@ -81,13 +85,14 @@
 		pinctrl-0 = <&vol_down_n>;
 		pinctrl-names = "default";
 
-		key-volume-up {
-			/* overlay-common vol_down node name is misleading:
-			 * pmr735a gpio1 code is KEY_VOLUMEUP (:56-64);
-			 * 21141-21341 flip overlay is dtsi_no 21141, not
-			 * Hamza 21707 unit */
-			label = "Volume Up";
-			linux,code = <KEY_VOLUMEUP>;
+		key-volume-down {
+			/* Physical volume-down: overlay-common node is
+			 * named vol_down / label volume_down but carries
+			 * KEY_VOLUMEUP (:56-64); 21141-21341 overlay sets
+			 * KEY_VOLUMEDOWN here. M5.17 device test: volume
+			 * inverted, so swap back to physical mapping. */
+			label = "Volume Down";
+			linux,code = <KEY_VOLUMEDOWN>;
 			gpios = <&pmr735a_gpios 1 GPIO_ACTIVE_LOW>;
 			debounce-interval = <15>;
 			linux,can-disable;
@@ -137,8 +142,10 @@
 };
 
 &pon_resin {
-	/* overlay-common:96-100 pon_2 resin = KEY_VOLUMEDOWN */
-	linux,code = <KEY_VOLUMEDOWN>;
+	/* Physical volume-up: overlay-common:96-100 pon_2 resin
+	 * carries KEY_VOLUMEDOWN; 21141-21341 overlay flips it to
+	 * KEY_VOLUMEUP. M5.17 device test inverted -- swap back. */
+	linux,code = <KEY_VOLUMEUP>;
 	wakeup-source;
 	status = "okay";
 };
