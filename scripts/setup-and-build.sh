@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.60"
+VER="${KVER}-oscaro-m5.61"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -648,6 +648,20 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "/sys/class/power_supply" "$f" || { echo "ERROR M5.60 power_supply diag missing in $f" >&2; exit 1; }
 done
 echo "M5.60 upower StateDirectory+polkitd+journal-diag OK"
+# M5.61 old userdata no-journal: initramfs has no e2fsprogs,
+# tune2fs/e2fsck were absent no-ops, mount data=ordered was
+# rejected (EXT4-fs can't mount with data=) -> stuck initramfs.
+# Journal detect via superblock byte 1116, mount retry plain/ro,
+# rootfs tune2fs -j after mount, fstab without journal-only opts.
+grep -q "oscaro_has_journal" "$REPO/initramfs/init" || { echo "ERROR M5.61 journal detect missing in init" >&2; exit 1; }
+grep -q "skip=1116" "$REPO/initramfs/init" || { echo "ERROR M5.61 superblock journal byte missing in init" >&2; exit 1; }
+grep -q 'MOUNT_OPTS="rw,noatime"' "$REPO/initramfs/init" || { echo "ERROR M5.61 no-journal mount opts missing in init" >&2; exit 1; }
+grep -q "OSCARO M5.61 mount FAILED" "$REPO/initramfs/init" || { echo "ERROR M5.61 mount retry verdict missing in init" >&2; exit 1; }
+grep -q "chroot /mnt/root /usr/sbin/tune2fs -j" "$REPO/initramfs/init" || { echo "ERROR M5.61 rootfs tune2fs journal add missing in init" >&2; exit 1; }
+if grep -q "defaults,noatime,data=" "$REPO/initramfs/init" "$REPO/scripts/make-userdata-rootfs-image.sh"; then
+  echo "ERROR M5.61 fstab still has journal-only data= opts" >&2; exit 1
+fi
+echo "M5.61 no-journal userdata mount retry + rootfs tune2fs OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -863,7 +877,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

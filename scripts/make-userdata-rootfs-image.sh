@@ -6,8 +6,9 @@
 #   broken sudo, wrong owners everywhere in image.
 # - No journal in flashed image: fastboot sparse don't-care chunks
 #   skip zero regions (M4.2 journal superblock never landed).
-#   Journal is created ON DEVICE by M5.7 init (tune2fs -j) before
-#   first rw mount, then replayed on every boot (no noload).
+#   Journal is created ON DEVICE by init (M5.61: mount without
+#   journal-only opts first, rootfs tune2fs -j after mount,
+#   active next boot; fstab carries no data=/commit= opts).
 # - metadata_csum explicit + asserted; e2fsck gate; sudo owner/mode
 #   verified inside the image via debugfs.
 set -euo pipefail
@@ -37,7 +38,7 @@ chmod 755 "$TMP" "$TMP/etc" "$TMP/usr"
 rm -f "$TMP/etc/ld.so.preload"
 find "$TMP" -type f ! -perm -u+rw -exec chmod u+rw {} + 2>/dev/null || true
 find "$TMP" -type d ! -perm -u+rwx -exec chmod u+rwx {} + 2>/dev/null || true
-printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime,data=ordered,barrier=1,commit=5 0 1\n' > "$TMP/etc/fstab"
+printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime 0 1\n' > "$TMP/etc/fstab"
 grep -q kali.download "$TMP/etc/apt/sources.list" || { echo "ERROR apt mirror not kali.download"; exit 1; }
 grep -q 'APT::Sandbox::User "root"' "$TMP/etc/apt/apt.conf.d/99oscaro" || { echo "ERROR apt sandbox root config missing"; exit 1; }
 grep -q GLYCIN_DISABLE_SANDBOX=i-know-the-risks "$TMP/usr/local/sbin/oscaro-phosh-session" || { echo "ERROR glycin fix missing in session"; exit 1; }

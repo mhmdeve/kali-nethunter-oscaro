@@ -452,20 +452,92 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
     # DEVICE before first rw mount, then mount WITHOUT noload so the
     # journal replays after any unclean shutdown.
     export LD_LIBRARY_PATH=/lib/aarch64-linux-gnu
-    echo "OSCARO M5.14 e2fsck -p userdata (preen, journal replay check)"
-    /sbin/e2fsck -p /dev/disk/by-partlabel/userdata > /tmp/e2fsck.log 2>&1
-    echo "e2fsck rc=$?"; cat /tmp/e2fsck.log
-    if ! /sbin/tune2fs -l /dev/disk/by-partlabel/userdata 2>/dev/null | grep -q has_journal; then
-      echo "OSCARO M5.14 no journal found, creating on-device (tune2fs -j)"
-      /sbin/tune2fs -j /dev/disk/by-partlabel/userdata > /tmp/tune2fs.log 2>&1
-      echo "tune2fs rc=$?"; cat /tmp/tune2fs.log; sync
+    # M5.61 old userdata flashed -> stuck initramfs, no Phosh.
+    # Kernel: EXT4-fs (sda15): can't mount with data=, fs mounted
+    # w/o journal. Root cause: initramfs carries NO e2fsprogs
+    # (busybox only), so /sbin/e2fsck + /sbin/tune2fs above were
+    # absent-binary no-ops (rc ignored): journal never created,
+    # then mount data=ordered was rejected on the no-journal fs
+    # and boot fell to the initramfs shell. Fix: detect journal
+    # from the ext4 superblock directly (s_feature_compat at
+    # byte 1024+92=1116, has_journal=0x4, no tune2fs needed),
+    # mount WITHOUT journal-only opts (data=/commit=/barrier=)
+    # when no journal, retry plain then ro, log every verdict,
+    # and add the journal after mount via the rootfs's own
+    # tune2fs (below). Never stuck silent.
+    oscaro_has_journal() {
+      _b=$(dd if=/dev/disk/by-partlabel/userdata bs=1 skip=1116 \
+             count=1 2>/dev/null | od -An -tu1 2>/dev/null)
+      _b=$(echo "$_b" | tr -d ' ')
+      [ -n "$_b" ] && [ $((_b & 4)) -ne 0 ]
+    }
+    if [ -x /sbin/e2fsck ]; then
+      echo "OSCARO M5.61 e2fsck -p userdata (preen, journal replay check)"
+      /sbin/e2fsck -p /dev/disk/by-partlabel/userdata > /tmp/e2fsck.log 2>&1
+      echo "OSCARO M5.61 e2fsck rc=$?"; cat /tmp/e2fsck.log
+    else
+      echo "OSCARO M5.61 no e2fsck in initramfs, fsck skipped (rootfs e2fsprogs used after mount)" | tee /dev/kmsg
     fi
-    if mount -t ext4 -o rw,noatime,data=ordered,barrier=1,commit=5 /dev/disk/by-partlabel/userdata /mnt/root 2>/tmp/mount-root.log; then
+    if oscaro_has_journal; then
+      JOURNAL=1
+      MOUNT_OPTS="rw,noatime,data=ordered,barrier=1,commit=5"
+    else
+      JOURNAL=0
+      MOUNT_OPTS="rw,noatime"
+      if [ -x /sbin/tune2fs ]; then
+        echo "OSCARO M5.61 no journal, creating on-device (initramfs tune2fs -j)"
+        /sbin/tune2fs -j /dev/disk/by-partlabel/userdata > /tmp/tune2fs.log 2>&1
+        echo "OSCARO M5.61 tune2fs rc=$?"; cat /tmp/tune2fs.log; sync
+        if oscaro_has_journal; then
+          JOURNAL=1
+          MOUNT_OPTS="rw,noatime,data=ordered,barrier=1,commit=5"
+        fi
+      fi
+    fi
+    echo "OSCARO M5.61 userdata journal=$JOURNAL mount_opts=$MOUNT_OPTS" | tee /dev/kmsg
+    MOUNTED=0
+    for try_opts in "$MOUNT_OPTS" "rw,noatime" "ro,noatime"; do
+      if mount -t ext4 -o "$try_opts" /dev/disk/by-partlabel/userdata /mnt/root 2>/tmp/mount-root.log; then
+        echo "OSCARO M5.61 userdata mounted opts=$try_opts journal=$JOURNAL" | tee /dev/kmsg
+        MOUNTED=1
+        break
+      fi
+      echo "OSCARO M5.61 mount FAILED opts=$try_opts rc=$?" | tee /dev/kmsg
+      cat /tmp/mount-root.log
+    done
+    if [ "$MOUNTED" = 1 ]; then
       OK=1
       [ -f /mnt/root/etc/oscaro-rootfs ] || { echo "M5 validate: no marker"; OK=0; }
       [ -x /mnt/root/usr/lib/systemd/systemd ] || { echo "M5 validate: no systemd exec"; OK=0; }
       [ -x /mnt/root/lib/ld-linux-aarch64.so.1 ] || { echo "M5 validate: no aarch64 linker"; OK=0; }
       [ -e /mnt/root/sbin/init ] || ln -sf /usr/lib/systemd/systemd /mnt/root/sbin/init 2>/dev/null
+      # M5.61 add journal via rootfs tune2fs if missing (old
+      # userdata image). Mounted without journal-only opts
+      # above so boot continues; journal takes effect next
+      # boot, when superblock detect picks data=ordered opts.
+      # Failure never blocks boot, but is logged loud.
+      if [ "$JOURNAL" != 1 ]; then
+        if [ -x /mnt/root/usr/sbin/tune2fs ]; then
+          mkdir -p /mnt/root/dev
+          if mount -o bind /dev /mnt/root/dev 2>/dev/null; then
+            chroot /mnt/root /usr/sbin/tune2fs -j \
+              /dev/disk/by-partlabel/userdata > /tmp/tune2fs.log 2>&1
+            echo "OSCARO M5.61 rootfs tune2fs -j rc=$?" | tee /dev/kmsg
+            cat /tmp/tune2fs.log; sync
+            umount /mnt/root/dev 2>/dev/null
+            if oscaro_has_journal; then
+              JOURNAL=1
+              echo "OSCARO M5.61 journal added, active next boot" | tee /dev/kmsg
+            else
+              echo "OSCARO M5.61 WARN journal still absent after tune2fs, booting no-journal" | tee /dev/kmsg
+            fi
+          else
+            echo "OSCARO M5.61 WARN bind /dev failed, journal add skipped" | tee /dev/kmsg
+          fi
+        else
+          echo "OSCARO M5.61 WARN no tune2fs in rootfs (apt install e2fsprogs), booting no-journal" | tee /dev/kmsg
+        fi
+      fi
       # M5.51 grow userdata fs to full partition, every boot.
       # Image shipped 8G on 125G userdata; resize was manual-only
       # (flash.sh hint) so apt hit "No space left" (mandb) with
@@ -950,8 +1022,11 @@ EOGS
         /mnt/root/usr/local/sbin /mnt/root/etc/systemd \
         /mnt/root/etc/systemd/system /mnt/root/etc/ssh \
         /mnt/root/usr/lib/firmware/ath10k /mnt/root/usr/lib/firmware/qca 2>/dev/null
-      # fstab: root already mounted by us; LABEL= re-mount can fail
-      printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime,data=ordered,barrier=1,commit=5 0 1\n' > /mnt/root/etc/fstab 2>/dev/null
+      # fstab: root already mounted by us; LABEL= re-mount can fail.
+      # M5.61 no journal-only opts (data=/commit=/barrier=): they
+      # break systemd remount on no-journal userdata; defaults =
+      # data=ordered/barrier/commit=5 when a journal exists.
+      printf '/dev/disk/by-partlabel/userdata / ext4 defaults,noatime 0 1\n' > /mnt/root/etc/fstab 2>/dev/null
       mkdir -p /mnt/root/dev /mnt/root/proc /mnt/root/sys /mnt/root/run
       # I/O check: page in systemd + linker + libc (SIGBUS hunt)
       for f in usr/lib/systemd/systemd usr/lib/systemd/systemd-executor \
