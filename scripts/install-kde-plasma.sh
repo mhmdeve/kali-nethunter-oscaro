@@ -5,16 +5,45 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root on the phone" >&2; exit 1; }
 # Kali mirror + apt sandbox workaround proven on device (M5).
 sed -i 's|http.kali.org|kali.download|g' /etc/apt/sources.list 2>/dev/null || true
-apt-get -o APT::Sandbox::User=root update
-DEBIAN_FRONTEND=noninteractive apt-get -o APT::Sandbox::User=root \
-  install -y --no-install-recommends \
-  plasma-mobile plasma-workspace-wayland kwin-wayland \
-  plasma-nm plasma-pa xwayland maliit-keyboard \
-  qml-module-org-kde-kirigami || {
+# Phone clock can be behind (RTC not set): apt then rejects the
+# repo InRelease as "Not live until ..." and silently uses stale
+# indexes, so current packages look missing (seen 2026-12-24:
+# maliit-keyboard / kirigami "Unable to locate"). Sync NTP first.
+echo "date before sync: $(date -u)"
+timedatectl set-ntp true 2>/dev/null || true
+systemctl restart systemd-timesyncd 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] && break
+  sleep 2
+done
+echo "date after sync:  $(date -u)"
+APT_OPTS=(-o APT::Sandbox::User=root)
+if ! apt-get "${APT_OPTS[@]}" update; then
+  echo "apt update failed (clock still wrong?); retrying without date checks" >&2
+  APT_OPTS+=(-o Acquire::Check-Date=false -o Acquire::Check-Valid-Until=false)
+  apt-get "${APT_OPTS[@]}" update
+fi
+# Plasma 6 / KF6 package names (Kali rolling): plasma-workspace
+# replaces obsolete plasma-workspace-wayland, kirigami QML module
+# is qml6-module-org-kde-kirigami (not qml-module-*).
+PKGS=(plasma-mobile plasma-workspace kwin-wayland plasma-nm
+      plasma-pa xwayland maliit-keyboard
+      qml6-module-org-kde-kirigami)
+missing=()
+for p in "${PKGS[@]}"; do
+  cand=$(apt-cache policy "$p" | awk '/Candidate:/{print $2}')
+  [ -n "$cand" ] && [ "$cand" != "(none)" ] || missing+=("$p")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+  echo "no install candidate for: ${missing[*]}" >&2
+  echo "check date ($(date -u)), Wi-Fi and apt update output above" >&2
+  exit 1
+fi
+export DEBIAN_FRONTEND=noninteractive
+apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PKGS[@]}" || {
   echo "plasma-mobile install failed; trying core Plasma Wayland set" >&2
-  DEBIAN_FRONTEND=noninteractive apt-get -o APT::Sandbox::User=root \
-    install -y --no-install-recommends \
-    plasma-workspace-wayland kwin-wayland xwayland
+  apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
+    plasma-workspace kwin-wayland xwayland
 }
 command -v startplasmamobile || command -v startplasma-wayland
 echo "KDE Plasma installed. Switch: oscaro-session plasma"

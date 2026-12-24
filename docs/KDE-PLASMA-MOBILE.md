@@ -24,11 +24,19 @@ its commands), then:
 bash install-kde-plasma.sh
 ```
 
-It installs `plasma-mobile plasma-workspace-wayland
-kwin-wayland plasma-nm plasma-pa xwayland maliit-keyboard`
-from Kali (kali.download mirror + apt sandbox workaround
-already proven on device), falling back to the core Plasma
-Wayland set if `plasma-mobile` is unavailable. Entry point
+It installs `plasma-mobile plasma-workspace kwin-wayland
+plasma-nm plasma-pa xwayland maliit-keyboard
+qml6-module-org-kde-kirigami` from Kali (kali.download
+mirror + apt sandbox workaround already proven on device),
+falling back to the core Plasma Wayland set if
+`plasma-mobile` is unavailable. Plasma 6 names: obsolete
+`plasma-workspace-wayland` is replaced by `plasma-workspace`,
+kirigami is `qml6-module-*`. The script syncs NTP first: a
+phone clock behind real time makes apt reject InRelease as
+"Not live until ..." and use stale indexes, so packages look
+missing (seen 2026-12-24); it retries apt without date
+checks if sync fails, and fails loud listing any package
+with no install candidate before installing. Entry point
 is `startplasmamobile` (Plasma Mobile session), falling back
 to `startplasma-wayland` (desktop shell).
 
