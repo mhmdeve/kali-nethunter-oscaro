@@ -35,11 +35,15 @@ protocol-level items are marked unknown, not guessed.
   regresses, `oscaro-color-bars` photo decides transform.
 - Two on-commands: `qcom,mdss-dsi-on-command` (with vendor PPS) and
   `qcom,oplus-mdss-dsi-on-command` (no PPS; our driver base + inserted PPS).
+- M5.28: vendor-PPS-only (standard PPS+selector in neither
+  official sequence, removed), host video enable in bridge
+  .enable after panel prepare, TE MDP_VSYNC, backlight LP +
+  .enable + max3320, ESD 0x09 read log, MULTIPLEX assert.
 - State: Phosh lockscreen full-width (M5.14+), magenta, jerky llvmpipe
   (GPU/GMU disabled, zap missing). Power locks, wake unproven —
   prepare/unprepare now log to dmesg for wake trace.
 
-## Touch — ILI7807S SPI TDDI (M5.27, device test pending)
+## Touch — ILI7807S SPI TDDI (M5.28, device test pending)
 
 - Identity official whole: `tp_judge_ic_match` (msm-5.4
   touch_custom/touch.c:59-71) registers a driver only if its
@@ -51,17 +55,23 @@ protocol-level items are marked unknown, not guessed.
   ILI7807S, same TDDI IC as display. Earlier Ilitek dummy
   read 0 because panel vddio L13A had no consumer and was
   disabled unused (fixed M5.21 wiring, kept).
-- Wiring: SPI se2 reg0/CS0 gpio57 qup02, CLK45 MOSI46
-  MISO56, mode 0, DT 15 MHz capped 10 MHz downstream,
+- Wiring: SPI se2 reg1 (official ilitek@1), CLK45 MOSI46
+  MISO56 qup02, mode 0, DT 15 MHz capped 10 MHz downstream,
   irq gpio22 falling (0x2002), reset gpio21 active-low,
   panel coords 4320x9648, display 1080x2412, 10 touches.
-  cs-gpio57 = display LCD_CTL_CS bookkeeping, never GPIO.
+  M5.28: cs-gpio57 requested as GPIO driven high (official
+  tp_control_cs_gpio/LCD_CTL_CS_ON, common_driver.c:
+  1733-1741,4324-4348), removed from qup02 mux; GENI CS
+  must not toggle it. Upload inside panel prepare after
+  bias+reset, before DCS init (TP_LOAD_FW official point);
+  follower fallback. No post-upload info queries, ACK
+  recovery re-upload, mode-switch writes (official).
 - Power: probe holds reset low; display power_on = bias
   +-5.5V, regulators skipped, panel reset, CS_ON (gpio57
   high), TP_LOAD_FW (reset 1/1ms/0/5ms/1/10ms + ICE +
   IRAM upload AB258_DS_ILI001 139520 B from ilitek@1
   firmware-data-0, extracted at build, never committed).
-  Follower enables L13 vcc_1v8 1.8V before upload.
+  Early hook/follower enables L13 vcc_1v8 1.8V before upload.
 - Debug: `dmesg | grep -iE "ili7807s|chip PID|touch FW"`,
   `/sys/kernel/debug/ili7807s/status`, reload_fw.
 

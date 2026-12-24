@@ -232,6 +232,7 @@
 		pm6125_l4: l4 {
 			regulator-min-microvolt = <1100000>;
 			regulator-max-microvolt = <1300000>;
+			regulator-allow-set-load; /* DSI vdda 1.2V/21.8mA */
 		};
 		pm6125_l5: l5 {
 			regulator-min-microvolt = <1650000>;
@@ -269,6 +270,9 @@
 		pm6125_l13: l13 {
 			regulator-min-microvolt = <1650000>;
 			regulator-max-microvolt = <1980000>;
+			/* panel vddio 62mA + touch vcc_1v8 200mA
+			 * set_load silently failed without this */
+			regulator-allow-set-load;
 		};
 		pm6125_l14: l14 {
 			regulator-min-microvolt = <1700000>;
@@ -402,13 +406,12 @@
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
-	/* M5.21: downstream exact CS: controller pinctrl qupv3_se2
-	 * gpio45/56/57 + gpio46 MOSI, all qup02 (overlay-common
-	 * :427-482,544-548; blair-pinctrl qupv3_se2_spi_active).
-	 * Child cs-gpio=<&tlmm 57> is oplus bookkeeping for the
-	 * display driver's LCD_CTL_CS events, NOT spi cs-gpios:
-	 * GENI hardware CS0 (reg 0) drives gpio57. M5.20 GPIO-CS
-	 * also read 0x00, so CS was not the root cause. */
+	/* M5.28 official CS whole: controller pinctrl qupv3_se2
+	 * gpio45/46/56 qup02; gpio57 is NOT in the SPI mux --
+	 * official common driver requests cs-gpio tlmm57 as
+	 * GPIO and drives it high (LCD_CTL_CS_ON), reg=<1>
+	 * with chip_select forced 0 downstream. GENI CS must
+	 * not toggle the pad. */
 	pinctrl-names = "default";
 	pinctrl-0 = <&ts_spi_active>;
 	/* M5.27 identity, official whole (no guessing):
@@ -439,17 +442,19 @@
 	 * high = CS_ON. Never request it as GPIO (-EINVAL,
 	 * M5.25), never spi cs-gpios. irq flags 0x2002 =
 	 * ONESHOT|TRIGGER_FALLING. */
-	touchscreen@0 {
+	touchscreen@1 {
 		compatible = "ilitek,ili7807s";
-		reg = <0>;
+		/* official ilitek@1 reg=<1>; GENI CS1 unrouted,
+		 * gpio57 CS pad driven high as GPIO (official
+		 * tp_control_cs_gpio / LCD_CTL_CS_ON) */
+		reg = <1>;
 		spi-max-frequency = <15000000>;
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		cs-gpio = <&tlmm 57 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&ts_int_active &ts_reset_active>;
-		wakeup-source;
+		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_cs_active>;
 		panel = <&panel>; /* follower: LCD_CTL_TP_LOAD_FW */
 		firmware-name = "ilitek/AB258_DS_ILI001.bin";
 		vcc_1v8-supply = <&pm6125_l13>;
@@ -1063,7 +1068,9 @@
 
 				/* panel file :315-317 */
 				reset-gpios = <&tlmm 100 GPIO_ACTIVE_LOW>;
-				te-gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
+				/* TE gpio23 muxed MDP_VSYNC (official
+				 * blair-pinctrl:664-689), not claimed as
+				 * GPIO -- claiming would steal the mux */
 				/* oscar overlay-common lcd bias */
 				enp-gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
 				enn-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
@@ -1076,8 +1083,8 @@
 				vddio-supply = <&pm6125_l13>;
 				bias-i2c = <&i2c10>; /* 0x3e +-5.5V, M5.22 */
 
-				pinctrl-names = "default";
-				pinctrl-0 = <&panel_pins>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&panel_pins &panel_bias_pins &panel_te>;
 
 				port {
 					panel_in: endpoint {
@@ -1139,23 +1146,47 @@
 	};
 
 	ts_spi_active: ts-spi-active-state {
-		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO, gpio57 CS0:
-		 * all qup02, drive6, bias-disable (overlay-common
-		 * :427-482 exact; MOSI config pins typo gpio06 in
-		 * downstream active state, mux gpio46 is what counts) */
-		pins = "gpio45", "gpio46", "gpio56", "gpio57";
+		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO: qup02,
+		 * drive6, bias-disable (overlay-common :427-482;
+		 * gpio57 CS excluded M5.28, GPIO high official) */
+		pins = "gpio45", "gpio46", "gpio56";
 		function = "qup02";
 		drive-strength = <6>;
 		bias-disable;
 	};
 
-	panel_pins: panel-pins-state {
-		/* reset tlmm100 out, TE tlmm23 in,
-		 * bias ENP tlmm53 / ENN tlmm99 out
-		 * (drive 8 on bias from oscar overlay-common:486-541) */
-		pins = "gpio23", "gpio53", "gpio99", "gpio100";
+	ts_cs_active: ts-cs-active-state {
+		/* gpio57 CS: GPIO output-high, official
+		 * tp_control_cs_gpio(1) / LCD_CTL_CS_ON */
+		pins = "gpio57";
 		function = "gpio";
 		drive-strength = <8>;
 		bias-disable;
+		output-high;
+	};
+
+	panel_pins: panel-pins-state {
+		pins = "gpio100"; /* reset out */
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_bias_pins: panel-bias-pins-state {
+		/* ENP53/ENN99 on-state: drive8, pull-up
+		 * (oscar overlay-common:486-541) */
+		pins = "gpio53", "gpio99";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	panel_te: panel-te-state {
+		/* TE gpio23 MDP_VSYNC drive2 pull-down
+		 * (blair-pinctrl:664-689, panel te-pin-select) */
+		pins = "gpio23";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
 	};
 };

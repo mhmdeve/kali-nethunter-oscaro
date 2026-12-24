@@ -379,3 +379,51 @@
  };
  
  /**
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -279,8 +279,6 @@
+ {
+ 	int id = dsi_mgr_bridge_get_id(bridge);
+ 	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
+-	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
+-	struct mipi_dsi_host *host = msm_dsi->host;
+ 	bool is_bonded_dsi = IS_BONDED_DSI();
+ 	int ret;
+ 
+@@ -295,6 +293,28 @@
+ 		dev_err(&msm_dsi->pdev->dev, "Power on failed: %d\n", ret);
+ 		return;
+ 	}
++
++	/*
++	 * Oscar o M5.28: host video enable moved to bridge
++	 * .enable (below). pre_enable = power_on only, so the
++	 * panel prepare (bias/reset/touch FW/DCS init/PPS/
++	 * display-on, LP-11) completes before HS video timing
++	 * starts. Previously VID_MODE_EN ran before panel
++	 * power/init (prepare_prev_first).
++	 */
++}
++
++static void dsi_mgr_bridge_enable(struct drm_bridge *bridge)
++{
++	int id = dsi_mgr_bridge_get_id(bridge);
++	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
++	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
++	struct mipi_dsi_host *host = msm_dsi->host;
++	bool is_bonded_dsi = IS_BONDED_DSI();
++	int ret;
++
++	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
++		return;
+ 
+ 	ret = msm_dsi_host_enable(host);
+ 	if (ret) {
+@@ -447,6 +467,7 @@
+ static const struct drm_bridge_funcs dsi_mgr_bridge_funcs = {
+ 	.attach = dsi_mgr_bridge_attach,
+ 	.pre_enable = dsi_mgr_bridge_pre_enable,
++	.enable = dsi_mgr_bridge_enable,
+ 	.post_disable = dsi_mgr_bridge_post_disable,
+ 	.mode_set = dsi_mgr_bridge_mode_set,
+ 	.mode_valid = dsi_mgr_bridge_mode_valid,

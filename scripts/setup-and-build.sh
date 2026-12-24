@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.27 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.28 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.24"
+VER="${KVER}-oscaro-m5.28"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -109,6 +109,71 @@ elif new in s:
 else:
     sys.exit("ERROR: dpu_encoder DSC MULTIPLEX block not recognised")
 PYEOF
+# M5.28 hard assert: MULTIPLEX soft-slice must be gone, fail loud.
+if grep -q "slice_count > num_dsc" "$K/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c"; then
+  echo "ERROR DSC MULTIPLEX soft-slice still in dpu_encoder.c" >&2; exit 1
+fi
+echo "DSC MULTIPLEX assert OK (upstream-only)"
+# M5.28: DSI host video enable in bridge .enable, not pre_enable
+# (panel prepare completes before HS timing). Kernel patch carries
+# it for fresh trees; apply idempotently to incremental trees.
+python3 - "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" <<'PYEOF2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "dsi_mgr_bridge_enable" not in s:
+    old = ("\tret = dsi_mgr_bridge_power_on(bridge);\n"
+           "\tif (ret) {\n"
+           "\t\tdev_err(&msm_dsi->pdev->dev, \"Power on failed: %d\\n\", ret);\n"
+           "\t\treturn;\n"
+           "\t}\n"
+           "\n"
+           "\tret = msm_dsi_host_enable(host);")
+    new = ("\tret = dsi_mgr_bridge_power_on(bridge);\n"
+           "\tif (ret) {\n"
+           "\t\tdev_err(&msm_dsi->pdev->dev, \"Power on failed: %d\\n\", ret);\n"
+           "\t\treturn;\n"
+           "\t}\n"
+           "\n"
+           "\t/* Oscar o M5.28: host enable in bridge .enable. */\n"
+           "}\n"
+           "\n"
+           "static void dsi_mgr_bridge_enable(struct drm_bridge *bridge)\n"
+           "{\n"
+           "\tint id = dsi_mgr_bridge_get_id(bridge);\n"
+           "\tstruct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);\n"
+           "\tstruct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);\n"
+           "\tstruct mipi_dsi_host *host = msm_dsi->host;\n"
+           "\tbool is_bonded_dsi = IS_BONDED_DSI();\n"
+           "\tint ret;\n"
+           "\n"
+           "\tif (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))\n"
+           "\t\treturn;\n"
+           "\n"
+           "\tret = msm_dsi_host_enable(host);")
+    if old not in s:
+        sys.exit("ERROR dsi_manager pre_enable block not recognised")
+    s = s.replace(old, new, 1)
+    s = s.replace("static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge)\n"
+                  "{\n"
+                  "\tint id = dsi_mgr_bridge_get_id(bridge);\n"
+                  "\tstruct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);\n"
+                  "\tstruct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);\n"
+                  "\tstruct mipi_dsi_host *host = msm_dsi->host;\n",
+                  "static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge)\n"
+                  "{\n"
+                  "\tint id = dsi_mgr_bridge_get_id(bridge);\n"
+                  "\tstruct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);\n", 1)
+    s = s.replace("\t.pre_enable = dsi_mgr_bridge_pre_enable,\n",
+                  "\t.pre_enable = dsi_mgr_bridge_pre_enable,\n"
+                  "\t.enable = dsi_mgr_bridge_enable,\n", 1)
+    open(p, "w").write(s)
+    print("dsi_manager host-enable moved to bridge .enable (M5.28)")
+else:
+    print("dsi_manager host-enable already in bridge .enable")
+PYEOF2
+grep -q "dsi_mgr_bridge_enable" "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" || {
+  echo "ERROR dsi_manager M5.28 enable missing" >&2; exit 1; }
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 # M5.27: fitted touch is ILI7807S (tp_judge_ic_match substring
@@ -146,6 +211,30 @@ if "ilitek-ili7807s-spi.o" not in s:
     open(mk, "w").write(s)
     print("renamed touch Makefile object to ilitek-ili7807s-spi.o")
 PYEOF
+# M5.28: fresh/partial trees must not silently drop touch/panel.
+python3 - "$K/drivers/input/touchscreen/Kconfig" "$K/drivers/input/touchscreen/Makefile" <<'PYEOF2'
+import sys
+kc, mk = sys.argv[1], sys.argv[2]
+s = open(kc).read()
+if "TOUCHSCREEN_ILITEK_ILI7807S_SPI" not in s:
+    s += ("\nconfig TOUCHSCREEN_ILITEK_ILI7807S_SPI\n"
+          "\ttristate \"Ilitek ILI7807S SPI touchscreen (oscaro)\"\n"
+          "\tdepends on SPI\n\tselect DRM_PANEL\n\thelp\n"
+          "\t  ILI7807S TDDI touch, host-downloaded firmware (oscaro).\n")
+    open(kc, "w").write(s)
+    print("inserted touch Kconfig entry (was absent)")
+s = open(mk).read()
+if "ilitek-ili7807s-spi.o" not in s:
+    s += "obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o\n"
+    open(mk, "w").write(s)
+    print("inserted touch Makefile object (was absent)")
+PYEOF2
+grep -q "TOUCHSCREEN_ILITEK_ILI7807S_SPI" "$K/drivers/input/touchscreen/Kconfig" || {
+  echo "ERROR touch Kconfig symbol missing" >&2; exit 1; }
+grep -q "ilitek-ili7807s-spi.o" "$K/drivers/input/touchscreen/Makefile" || {
+  echo "ERROR touch Makefile object missing" >&2; exit 1; }
+grep -q "DRM_PANEL_ILITEK_ILI7807S" "$K/drivers/gpu/drm/panel/Kconfig" || {
+  echo "ERROR panel Kconfig symbol missing" >&2; exit 1; }
 log "Installing oscaro DTS"
 copy_if_changed "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
    "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dts"
@@ -153,7 +242,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.27.config)"
+log "Configuring kernel (oscaro-m5.28.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -304,7 +393,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.27.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.28.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned

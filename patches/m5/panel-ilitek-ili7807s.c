@@ -53,6 +53,18 @@
 
 #include <video/mipi_display.h>
 
+/*
+ * LCD_CTL_TP_LOAD_FW equivalent (M5.28): touch driver exports
+ * ili7807s_touch_load_fw(); weak stub keeps panel linkable
+ * without touch. Called in prepare after bias + panel reset,
+ * before DCS init -- official display power_on order.
+ */
+int ili7807s_touch_load_fw(void);
+__weak int ili7807s_touch_load_fw(void)
+{
+	return 0;
+}
+
 #define DSC_BPG_OFFSET(x)	((u8)((x) & DSC_RANGE_BPG_OFFSET_MASK))
 
 struct ili7807s_panel {
@@ -277,6 +289,18 @@ static void ili7807s_bias_program(struct ili7807s_panel *pinfo)
 			 regs[i][0], regs[i][1], ret);
 		msleep(1);
 	}
+	/* Readback diagnostic: DAC regs must read 0x0f (+-5.5V). */
+	for (i = 0; i < 2; i++) {
+		u8 reg = i, val = 0;
+		struct i2c_msg msgs[2] = {
+			{ .addr = 0x3e, .flags = 0, .len = 1, .buf = &reg },
+			{ .addr = 0x3e, .flags = I2C_M_RD, .len = 1, .buf = &val },
+		};
+		int ret = i2c_transfer(pinfo->bias_i2c, msgs, 2);
+
+		dev_info(&pinfo->dsi->dev, "lcd bias readback reg %02x=%02x ret %d\n",
+			 reg, val, ret);
+	}
 }
 
 static int ili7807s_panel_prepare(struct drm_panel *panel)
@@ -285,7 +309,6 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	pr_info("ili7807s: prepare (wake) start\n");
 	struct ili7807s_panel *pinfo = to_ili7807s_panel(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = pinfo->dsi };
-	struct drm_dsc_picture_parameter_set pps;
 	int ret;
 
 	ret = ili7807s_reg_enable(pinfo->vddio);
@@ -324,6 +347,16 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	usleep_range(5000, 6000);
 	/* qcom,mdss-dsi-init-delay-us = <1000> (panel dtsi:31) */
 	usleep_range(1000, 2000);
+
+	/*
+	 * M5.28 LCD_CTL_TP_LOAD_FW: official uploads touch FW
+	 * inside panel power-on, after panel reset + CS_ON,
+	 * before on-command DCS. Previously follower uploaded
+	 * after display-on + backlight, resetting the TDDI
+	 * while it was decoding DSC. Follower stays as fallback.
+	 */
+	ret = ili7807s_touch_load_fw();
+	dev_info(&pinfo->dsi->dev, "TP_LOAD_FW early hook ret=%d\n", ret);
 
 	/* on/off commands are LP mode (panel file :273-275) */
 	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
@@ -374,18 +407,38 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		};
 
-		drm_dsc_pps_payload_pack(&pps, &pinfo->dsc);
 		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x17);
 		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
 						sizeof(vendor_pps));
 	}
-	mipi_dsi_picture_parameter_set_multi(&ctx, &pps);
-	mipi_dsi_compression_mode_ext_multi(&ctx, true,
-					    MIPI_DSI_COMPRESSION_DSC, 1);
+	/*
+	 * M5.28 vendor-PPS-only: official standard on-command
+	 * carries ONLY the vendor PPS long-write (panel
+	 * dtsi:121-136); oplus on-command carries neither PPS
+	 * nor selector (host sends unknown). Ours additionally
+	 * sent standard PPS 0x0a + compression selector 1 --
+	 * in neither official sequence. Removed; host DSC
+	 * config (dsi->dsc) still programs the encoder.
+	 */
 
 	ili7807s_init_post_pps(&ctx);
 	/* post-panel-on command: back to page 0 (panel dtsi:245-247) */
 	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x00);
+
+	/*
+	 * ESD status read, log-only (panel dtsi:322-327):
+	 * cmd 0x09 LP, read 3, expect 80 03 06. Verifies panel
+	 * decoder state after init + touch load.
+	 */
+	if (!ctx.accum_err) {
+		u8 esd[3] = { };
+		ssize_t n = mipi_dsi_dcs_read(pinfo->dsi, 0x09, esd,
+					      sizeof(esd));
+
+		dev_info(&pinfo->dsi->dev,
+			 "ESD status read n=%zd %02x %02x %02x (expect 80 03 06)\n",
+			 n, esd[0], esd[1], esd[2]);
+	}
 
 	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
@@ -403,9 +456,26 @@ err_vddio:
 		return ctx.accum_err;
 	}
 
+	/*
+	 * Backlight in .enable, not prepare: official
+	 * bl-update-flag=delay_until_first_frame (panel
+	 * dtsi:29), bl-dsc-cmd-state=dsi_lp_mode (:314).
+	 * Host video enable now runs in bridge .enable
+	 * (M5.28 dsi_manager), before panel .enable.
+	 */
+	return 0;
+}
+
+static int ili7807s_panel_enable(struct drm_panel *panel)
+{
 	/* oplus,mdss-dsi-pre-bl-delay-ms = <30> (panel dtsi:302-303) */
 	msleep(30);
 	return backlight_enable(panel->backlight);
+}
+
+static int ili7807s_panel_disable(struct drm_panel *panel)
+{
+	return backlight_disable(panel->backlight);
 }
 
 static int ili7807s_panel_unprepare(struct drm_panel *panel)
@@ -425,6 +495,7 @@ static int ili7807s_panel_unprepare(struct drm_panel *panel)
 
 	if (pinfo->enn_gpio)
 		gpiod_set_value_cansleep(pinfo->enn_gpio, 0);
+	msleep(5); /* official bias off: ENN -> 5 ms -> ENP */
 	if (pinfo->enp_gpio)
 		gpiod_set_value_cansleep(pinfo->enp_gpio, 0);
 
@@ -476,13 +547,15 @@ static int ili7807s_panel_get_modes(struct drm_panel *panel,
 static const struct drm_panel_funcs ili7807s_panel_funcs = {
 	.unprepare = ili7807s_panel_unprepare,
 	.prepare = ili7807s_panel_prepare,
+	.enable = ili7807s_panel_enable,
+	.disable = ili7807s_panel_disable,
 	.get_modes = ili7807s_panel_get_modes,
 };
 
 /*
  * DCS backlight (bl_ctrl_dcs, panel file :307-313):
  * raw range 13..4095, normal max 3320, default 1801.
- * max_brightness is the raw 4095 so HBM range stays reachable;
+ * M5.28: max_brightness = normal max 3320 (remap/HBM absent);
  * nonzero values below the downstream minimum clamp to 13.
  */
 static int ili7807s_bl_update_status(struct backlight_device *bl)
@@ -490,10 +563,16 @@ static int ili7807s_bl_update_status(struct backlight_device *bl)
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
 	u16 brightness = backlight_get_brightness(bl);
 
+	int ret;
+
 	if (brightness && brightness < 13)
 		brightness = 13;
 
-	return mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	/* bl-dsc-cmd-state = "dsi_lp_mode" (panel dtsi:314) */
+	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	return ret;
 }
 
 static const struct backlight_ops ili7807s_bl_ops = {
@@ -508,7 +587,8 @@ ili7807s_create_backlight(struct mipi_dsi_device *dsi)
 	const struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
 		.brightness = 1801,
-		.max_brightness = 4095,
+		.max_brightness = 3320, /* normal max, panel dtsi:308-313;
+					 * HBM range needs remap table, absent */
 		.scale = BACKLIGHT_SCALE_NON_LINEAR,
 	};
 

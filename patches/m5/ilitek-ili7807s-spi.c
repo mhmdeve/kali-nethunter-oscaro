@@ -130,13 +130,17 @@
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/unaligned.h>
+#include <linux/workqueue.h>
 
 #define ILI_MAX_TOUCHES		10
 #define ILI_PANEL_X		4320	/* overlay touchpanel,panel-coords */
 #define ILI_PANEL_Y		9648
 #define ILI_DISPLAY_X		1080	/* overlay touchpanel,display-coords */
 #define ILI_DISPLAY_Y		2412
-#define ILI_TOUCH_MAJOR_MAX	216	/* overlay touchmajor-limit */
+#define ILI_TOUCH_MAJOR_MAX	255	/* official abs max; overlay
+					 * touchmajor-limit <0 216> is a
+					 * width/height margin, not max
+					 * (common_driver.c:1567,2114) */
 #define ILI_SPI_MAX_HZ		10000000 /* downstream effective speed */
 
 #define ILI_FW_NAME		"ilitek/AB258_DS_ILI001.bin"
@@ -186,6 +190,7 @@ struct ili7807s {
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;	/* ACTIVE_LOW: 1 = asserted */
 	struct gpio_desc *irq_gpio;
+	struct gpio_desc *cs_gpio;	/* gpio57, official CS_ON high */
 	struct regulator *vcc_1v8;	/* panel vddio L13A */
 	struct dentry *debugfs;
 	struct drm_panel_follower follower;
@@ -200,6 +205,10 @@ struct ili7807s {
 	bool ice;
 	bool running;			/* FW uploaded, reports valid */
 	bool ignore_first_irq;
+	bool eng_flow;
+	bool vcc_enabled;
+	struct work_struct recovery_work;
+	unsigned long last_recovery;
 	u32 size_x, size_y;		/* display coords reported */
 	u32 panel_x, panel_y;		/* coords the FW reports in */
 	u64 irq_count, report_count, ack_err_count, csum_err_count;
@@ -388,22 +397,28 @@ static int ili_check_chip(struct ili7807s *ts)
 			break;
 		mdelay(30);
 	}
+	ts->eng_flow = dummy == (u32)-0xA55A5AA5;
 	if (i >= 3) {
-		dev_err(dev, "ICE dummy check failed (read %08x) -- no ILI7807S answering?\n",
+		/* Official ili_tddi_init only logs dummy failure and
+		 * still runs fw upgrade (ili7807s_qcom.c:2325-2333,
+		 * ili7807s_fw.c:992-1013 retries 3x). Do not abort. */
+		dev_err(dev, "ICE dummy check failed (read %08x), uploading anyway (official)\n",
 			dummy);
-		return -ENODEV;
+		return 0;
 	}
+	if (ts->eng_flow)
+		dev_info(dev, "eng_flow dummy readback: official skips upload\n");
 	ili_ice_read(ts, ILI_REG_PID, &pid, 4);
 	ili_ice_read(ts, ILI_REG_OTP, &otp, 4);
 	ili_ice_read(ts, ILI_REG_ANA, &ana, 4);
 	dev_info(dev, "chip PID=%08x id=%04x type=%02x ver=%02x otp=%02x ana=%02x\n",
 		 pid, pid >> 16, (pid >> 8) & 0xff, pid & 0xff,
 		 otp & 0xff, ana & 0xff);
-	if ((pid >> 16) != ILI_CHIP_ID) {
-		dev_err(dev, "unexpected chip id %04x (want %04x)\n",
+	if ((pid >> 16) != ILI_CHIP_ID)
+		/* Official support-check always returns 0
+		 * (ili7807s_ic.c:57-87); log, do not abort. */
+		dev_err(dev, "unexpected chip id %04x (want %04x), uploading anyway (official)\n",
 			pid >> 16, ILI_CHIP_ID);
-		return -ENODEV;
-	}
 	return 0;
 }
 
@@ -629,62 +644,46 @@ static int ili_program_block(struct ili7807s *ts, const struct ili_block *b)
 	return 0;
 }
 
-/* Info query: {F6 cmd}, {cmd}, wait INT pulse, read echo-headed reply. */
-static int ili_query(struct ili7807s *ts, u8 cmd, u8 *buf, unsigned int len)
+/*
+ * Official operate_mode_switch on resume (common_driver.c:173-267,
+ * ili7807s_qcom.c:2710-2830,2974-3000) with oscar defaults
+ * limit_enable=1, gesture/usb/headset=0, smooth/sensitive chosen=0
+ * (overlay smooth/sensitive arrays): edge_palm, charger plug,
+ * ear_phone, smooth, sensitive. info_from_hex=ENABLE official:
+ * no post-upload SPI info queries (ili7807s_ic.c:638-908 return
+ * fw_info[] without SPI) -- M5.28 removed ours.
+ */
+static void ili_mode_switch(struct ili7807s *ts)
 {
-	u8 pre[2] = { ILI_CMD_READ_CTRL, cmd };
-	int ret;
+	static const u8 cmds[][4] = {
+		{ 0x01, 0x12, 0x02 },		/* edge palm */
+		{ 0x01, 0x11, 0x01 },		/* charger plug */
+		{ 0x01, 0x17, 0x00 },		/* ear phone */
+		{ 0x01, 0x0B, 0x02, 0xFF },	/* smooth */
+		{ 0x01, 0x0B, 0x01, 0xFF },	/* sensitive */
+	};
+	static const u8 lens[] = { 3, 3, 3, 4, 4 };
+	unsigned int i;
 
-	ret = ili_write(ts, pre, sizeof(pre));
-	if (ret)
-		return ret;
-	reinit_completion(&ts->cmd_done);
-	atomic_set(&ts->cmd_wait, 1);
-	ret = ili_write(ts, &cmd, 1);
-	if (!ret && !wait_for_completion_timeout(&ts->cmd_done,
-						 msecs_to_jiffies(600)))
-		dev_warn(&ts->spi->dev, "query %02x: no INT pulse in 600 ms, reading anyway\n",
-			 cmd);
-	atomic_set(&ts->cmd_wait, 0);
-	if (ret)
-		return ret;
-	ret = ili_read(ts, buf, len);
-	if (!ret && buf[0] != cmd) {
-		dev_warn(&ts->spi->dev, "query %02x: bad reply header %02x (%*ph)\n",
-			 cmd, buf[0], (int)len, buf);
-		return -EIO;
+	for (i = 0; i < ARRAY_SIZE(cmds); i++) {
+		int ret = ili_write(ts, cmds[i], lens[i]);
+
+		if (ret)
+			dev_warn(&ts->spi->dev,
+				 "mode switch cmd %u failed (%d)\n", i, ret);
 	}
-	return ret;
 }
 
-static void ili_log_info(struct ili7807s *ts)
-{
-	u8 buf[16];
-
-	if (!ili_query(ts, ILI_CMD_GET_FW_VER, buf, 9))
-		dev_info(&ts->spi->dev, "running fw %u.%u.%u.%u mp %u.%u.%u.%u\n",
-			 buf[1], buf[2], buf[3], buf[4],
-			 buf[5], buf[6], buf[7], buf[8]);
-	if (!ili_query(ts, ILI_CMD_GET_CORE_VER, buf, 6))
-		dev_info(&ts->spi->dev, "running core %u.%u.%u.%u\n",
-			 buf[1], buf[2], buf[3], buf[4]);
-	if (!ili_query(ts, ILI_CMD_GET_PROTO_VER, buf, 4))
-		dev_info(&ts->spi->dev, "running protocol %u.%u.%u\n",
-			 buf[1], buf[2], buf[3]);
-	if (!ili_query(ts, ILI_CMD_GET_TP_INFO, buf, 14))
-		dev_info(&ts->spi->dev,
-			 "tp info: max %ux%u channels %ux%u\n",
-			 buf[4] << 8 | buf[3], buf[6] << 8 | buf[5],
-			 buf[7], buf[8]);
-}
-
-/* One full bring-up attempt. Caller holds ts->lock. */
+/* One full bring-up attempt attempt. Caller holds ts->lock. */
 static int ili_upload_once(struct ili7807s *ts)
 {
 	unsigned int i;
 	int ret;
 
 	ts->running = false;
+	/* Official sets ignore_first_irq before reset/upload
+	 * (ili7807s_qcom.c:2555, ili7807s_fw.c:398-399). */
+	ts->ignore_first_irq = true;
 	ili_hw_reset(ts);
 	ret = ili_ice_ctrl(ts, true);
 	if (ret)
@@ -692,6 +691,17 @@ static int ili_upload_once(struct ili7807s *ts)
 	ret = ili_check_chip(ts);
 	if (ret)
 		goto out_ice;
+	if (ts->eng_flow) {
+		/* Official: skip upload, reset + 50 ms
+		 * (ili7807s_fw.c:1014-1017). */
+		ili_ice_ctrl(ts, false);
+		ili_hw_reset(ts);
+		msleep(50);
+		ts->running = true;
+		ts->upload_count++;
+		dev_info(&ts->spi->dev, "eng_flow: FW already running, upload skipped (official)\n");
+		return 0;
+	}
 	for (i = 1; i <= 3; i++) {	/* AP, DATA, TUNING */
 		ret = ili_program_block(ts, &ts->blocks[i]);
 		if (ret)
@@ -705,13 +715,13 @@ static int ili_upload_once(struct ili7807s *ts)
 	if (ret)
 		return ret;
 	msleep(50);
-	ts->ignore_first_irq = true;
 	ts->running = true;
 	ts->upload_count++;
-	dev_info(&ts->spi->dev, "touch FW uploaded and running (upload #%u, irq gpio raw=%d)\n",
+	dev_info(&ts->spi->dev, "touch FW uploaded and running (upload #%u, irq gpio raw=%d cs raw=%d)\n",
 		 ts->upload_count,
-		 ts->irq_gpio ? gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1);
-	ili_log_info(ts);	/* non-fatal liveness check */
+		 ts->irq_gpio ? gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1,
+		 ts->cs_gpio ? gpiod_get_raw_value_cansleep(ts->cs_gpio) : -1);
+	ili_mode_switch(ts);
 	return 0;
 out_ice:
 	ili_ice_ctrl(ts, false);
@@ -731,11 +741,33 @@ static int ili_upload(struct ili7807s *ts)
 			return 0;
 		dev_warn(&ts->spi->dev, "touch FW upload attempt %d failed (%d)\n",
 			 attempt + 1, ret);
-		if (ret == -ENODEV)
-			break;	/* wrong/absent IC: retrying won't help */
 	}
 	ts->running = false;
 	return ret;
+}
+
+/*
+ * Official SPI-ACK recovery: report ACK != 0xA3 -> DO_SPI_RECOVER
+ * -> ili_spi_recovery() = full FW re-upload
+ * (ili7807s_qcom.c:140-147,1800-1811,2185-2205). Rate-limited.
+ */
+static void ili_recovery_work(struct work_struct *work)
+{
+	struct ili7807s *ts = container_of(work, struct ili7807s,
+					   recovery_work);
+	int ret;
+
+	if (time_before(jiffies, ts->last_recovery + 5 * HZ))
+		return;
+	ts->last_recovery = jiffies;
+	mutex_lock(&ts->lock);
+	if (ts->running) {
+		dev_warn(&ts->spi->dev, "SPI ACK recovery: re-uploading touch FW (official)\n");
+		ret = ili_upload(ts);
+		if (ret)
+			dev_err(&ts->spi->dev, "ACK recovery upload failed (%d)\n", ret);
+	}
+	mutex_unlock(&ts->lock);
 }
 
 static void ili_release_all(struct ili7807s *ts)
@@ -852,6 +884,12 @@ static irqreturn_t ili_irq(int irq, void *data)
 	 */
 	if (!mutex_trylock(&ts->lock))
 		return IRQ_HANDLED;
+	if (ts->ignore_first_irq && !ts->running) {
+		/* Official throw-away consumes it even mid-upload
+		 * (ili7807s_qcom.c:3002-3028). */
+		ts->ignore_first_irq = false;
+		goto out;
+	}
 	if (!ts->running) {
 		dev_info_ratelimited(&ts->spi->dev,
 				     "IRQ #%llu while FW not running, ignored\n",
@@ -864,8 +902,11 @@ static irqreturn_t ili_irq(int irq, void *data)
 		goto out;
 	}
 	ret = ili_read(ts, ts->report, ILI_REPORT_LEN);
-	if (ret)
+	if (ret) {
 		dev_warn_ratelimited(&ts->spi->dev, "report read failed (%d)\n", ret);
+		if (ret == -EIO)
+			schedule_work(&ts->recovery_work);
+	}
 	else
 		ili_report(ts, ts->report);
 out:
@@ -885,8 +926,10 @@ static int ili_panel_prepared(struct drm_panel_follower *follower)
 		mutex_unlock(&ts->lock);
 		return 0;
 	}
-	if (ts->vcc_1v8) {
+	if (ts->vcc_1v8 && !ts->vcc_enabled) {
 		ret = regulator_enable(ts->vcc_1v8);
+		if (!ret)
+			ts->vcc_enabled = true;
 		dev_info(&ts->spi->dev, "vcc_1v8 %d uV enabled=%d ret=%d\n",
 			 regulator_get_voltage(ts->vcc_1v8),
 			 regulator_is_enabled(ts->vcc_1v8), ret);
@@ -913,8 +956,10 @@ static int ili_panel_unpreparing(struct drm_panel_follower *follower)
 	ts->running = false;
 	if (ts->reset_gpio)
 		gpiod_set_value_cansleep(ts->reset_gpio, 1); /* assert */
-	if (ts->vcc_1v8)
+	if (ts->vcc_1v8 && ts->vcc_enabled) {
 		regulator_disable(ts->vcc_1v8);
+		ts->vcc_enabled = false;
+	}
 	dev_info(&ts->spi->dev, "panel unpreparing: touch sleep + reset asserted\n");
 	mutex_unlock(&ts->lock);
 	return 0;
@@ -925,6 +970,24 @@ static const struct drm_panel_follower_funcs ili_follower_funcs = {
 	.panel_unpreparing = ili_panel_unpreparing,
 };
 
+/*
+ * LCD_CTL_TP_LOAD_FW equivalent: panel driver calls this inside
+ * prepare, after bias + panel reset, before DCS init -- official
+ * order (display power_on: bias, panel reset, LCD_CTL_CS_ON,
+ * TP_LOAD_FW, then on-command). Follower panel_prepared remains
+ * as fallback. Weak stub in panel driver if touch not built.
+ */
+static struct ili7807s *ili_instance;
+
+int ili7807s_touch_load_fw(void);
+int ili7807s_touch_load_fw(void)
+{
+	if (!ili_instance)
+		return -ENODEV;
+	return ili_panel_prepared(&ili_instance->follower);
+}
+EXPORT_SYMBOL_GPL(ili7807s_touch_load_fw);
+
 /* ---- debugfs ---------------------------------------------------------- */
 
 static int ili_status_show(struct seq_file *s, void *unused)
@@ -934,11 +997,12 @@ static int ili_status_show(struct seq_file *s, void *unused)
 	mutex_lock(&ts->lock);
 	seq_printf(s,
 		   "running=%d uploads=%u irq=%llu reports=%llu ack_err=%llu csum_err=%llu\n"
-		   "irq_gpio_raw=%d reset_logical=%d spi=%uHz mode=%u\n"
+		   "irq_gpio_raw=%d cs_raw=%d reset_logical=%d spi=%uHz mode=%u\n"
 		   "last_report: %*ph\n",
 		   ts->running, ts->upload_count, ts->irq_count,
 		   ts->report_count, ts->ack_err_count, ts->csum_err_count,
 		   ts->irq_gpio ? gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1,
+		   ts->cs_gpio ? gpiod_get_raw_value_cansleep(ts->cs_gpio) : -1,
 		   ts->reset_gpio ? gpiod_get_value_cansleep(ts->reset_gpio) : -1,
 		   ts->spi->max_speed_hz, ts->spi->mode,
 		   ILI_REPORT_LEN, ts->report);
@@ -1014,6 +1078,7 @@ static int ili_probe(struct spi_device *spi)
 		return -ENOMEM;
 	ts->spi = spi;
 	mutex_init(&ts->lock);
+	INIT_WORK(&ts->recovery_work, ili_recovery_work);
 	init_completion(&ts->cmd_done);
 	spi_set_drvdata(spi, ts);
 	ts->tx = devm_kmalloc(dev, ILI_BUF_SIZE, GFP_KERNEL);
@@ -1057,6 +1122,19 @@ static int ili_probe(struct spi_device *spi)
 		regulator_set_voltage(ts->vcc_1v8, 1800000, 1800000);
 		regulator_set_load(ts->vcc_1v8, 200000);
 	}
+	/*
+	 * Official CS: cs-gpio tlmm57 requested as GPIO and driven
+	 * high (common_driver.c:1733-1741,4324-4348; probe
+	 * tp_cs_gpio_notifier(1) ili7807s_qcom.c:3821-3827;
+	 * LCD_CTL_CS_ON/OFF common_driver.c:3891-3895). GENI CS
+	 * must not toggle the pad: DTS reg=<1> (official ilitek@1,
+	 * driver forces chip_select=0 downstream) and gpio57 is
+	 * removed from the qup02 SPI pinctrl state, so this GPIO
+	 * request succeeds (M5.25 -EINVAL was mux conflict).
+	 */
+	ts->cs_gpio = devm_gpiod_get_optional(dev, "cs", GPIOD_OUT_HIGH);
+	if (IS_ERR(ts->cs_gpio))
+		return dev_err_probe(dev, PTR_ERR(ts->cs_gpio), "cs gpio\n");
 	ts->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
 	if (IS_ERR(ts->irq_gpio))
 		ts->irq_gpio = NULL;
@@ -1093,8 +1171,8 @@ static int ili_probe(struct spi_device *spi)
 		if (ret)
 			return dev_err_probe(dev, ret, "request irq %d\n",
 					     spi->irq);
-		device_init_wakeup(dev, true);
-		enable_irq_wake(spi->irq);
+		/* Official: no irq wake unless gesture enabled
+		 * (common_driver.c:4007-4025); oscar gesture=0. */
 	} else {
 		dev_warn(dev, "no IRQ in DT; debugfs trigger_read only\n");
 	}
@@ -1126,6 +1204,7 @@ static int ili_probe(struct spi_device *spi)
 		dev_warn(dev, "panel follower failed (%d); uploading now\n", ret);
 		ili_panel_prepared(&ts->follower);
 	}
+	ili_instance = ts;
 	dev_info(dev, "ILI7807S probe ok: display %ux%u panel %ux%u spi mode %u %u Hz irq %d running=%d\n",
 		 ts->size_x, ts->size_y, ts->panel_x, ts->panel_y,
 		 spi->mode, spi->max_speed_hz, spi->irq, ts->running);
@@ -1136,6 +1215,9 @@ static void ili_remove(struct spi_device *spi)
 {
 	struct ili7807s *ts = spi_get_drvdata(spi);
 
+	cancel_work_sync(&ts->recovery_work);
+	if (ili_instance == ts)
+		ili_instance = NULL;
 	mutex_lock(&ts->lock);
 	ts->running = false;
 	if (ts->reset_gpio)
