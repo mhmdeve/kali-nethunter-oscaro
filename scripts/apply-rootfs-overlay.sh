@@ -111,11 +111,25 @@ if command -v pgrep >/dev/null 2>&1; then
       echo "plasmashell running OK"
     fi ) &
 fi
+# M5.57 slider: dbus-run-session private bus hid powerdevil
+# (systemd user service on /run/user/1000/bus) from plasmashell
+# -> brightness slider dead while DCS write worked. Use the
+# systemd user bus, import env, start powerdevil explicitly.
 START=$(date +%s)
-if command -v startplasmamobile >/dev/null 2>&1; then
-  dbus-run-session -- startplasmamobile; RC=$?
+if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY 2>&1
+  dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
+  systemctl --user restart plasma-powerdevil.service 2>&1 || echo "WARN plasma-powerdevil.service restart failed"
+  sleep 1; pgrep -a powerdevil || echo "WARN powerdevil not running after restart"
+  if command -v startplasmamobile >/dev/null 2>&1; then startplasmamobile; RC=$?; else startplasma-wayland; RC=$?; fi
 else
-  dbus-run-session -- startplasma-wayland; RC=$?
+  echo "WARN no systemd user bus, private bus + manual powerdevil"
+  if command -v startplasmamobile >/dev/null 2>&1; then
+    dbus-run-session -- sh -c 'powerdevil & exec startplasmamobile'; RC=$?
+  else
+    dbus-run-session -- sh -c 'powerdevil & exec startplasma-wayland'; RC=$?
+  fi
 fi
 echo "=== plasma exited rc=$RC after $(( $(date +%s) - START ))s $(date), falling back to phosh ==="
 sync
@@ -185,6 +199,8 @@ mkdir -p "$R/etc/udev/rules.d" "$R/etc/xdg" \
   "$R/etc/systemd/system/multi-user.target.wants"
 ln -sf /lib/systemd/system/bluetooth.service \
   "$R/etc/systemd/system/multi-user.target.wants/bluetooth.service" 2>/dev/null
+mkdir -p $R/home/kali/.config/systemd/user/default.target.wants
+ln -sf /usr/lib/systemd/user/plasma-powerdevil.service $R/home/kali/.config/systemd/user/default.target.wants/plasma-powerdevil.service 2>/dev/null
 printf 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%%k/brightness"\n' \
   > "$R/etc/udev/rules.d/99-oscaro-backlight.rules"
 for g in video bluetooth input render; do
@@ -272,18 +288,41 @@ for b in /sys/class/backlight/*; do
   fi
 done
 [ "$found" = 0 ] && echo "ERROR no /sys/class/backlight device"
+echo "== slider chain =="
+id kali; ls -ld /run/user/1000/bus 2>&1
+pgrep -a powerdevil || echo "powerdevil NOT running (slider dead)"
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user status org.kde.Solid.PowerManagement 2>&1 | head -5
+loginctl list-sessions --no-legend 2>&1 | head -5
+for b in /sys/class/backlight/*; do [ -e "$b/brightness" ] && runuser -u kali -- test -w "$b/brightness" && echo "kali can write $b/brightness OK" || echo "kali CANNOT write $b/brightness"; done
 echo "== dmesg =="; dmesg | grep -iE "ili7807s: bl|backlight" | tail -20
 EOBL
 cat > "$R/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
 #!/bin/sh
 # oscaro-fix-bt-brightness: install daemons Plasma slider/BT need.
 # His manual apt line omitted these (--no-install-recommends).
-set -e
-apt update
-apt install -y --no-install-recommends bluez powerdevil rfkill maliit-keyboard
-systemctl enable --now bluetooth.service || true
+# M5.57: apt update used to abort this script (set -e) when
+# sqv rejected InRelease (RTC behind, "Not live until") so
+# bluez never installed. Never abort on update; install from
+# existing indexes, verify every package, fail loud at end.
+[ "$(id -u)" = 0 ] || { echo "ERROR run as root" >&2; exit 1; }
+echo "date: $(date -u)"; timedatectl set-ntp true 2>/dev/null
+mkdir -p /etc/apt/apt.conf.d
+printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > /etc/apt/sources.list
+printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99oscaro
+apt-get update || echo "WARN apt update failed (clock/index), trying install anyway"
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bluez powerdevil rfkill maliit-keyboard || echo "WARN first install failed, retrying after dpkg configure"
+dpkg --configure -a 2>/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -f --no-install-recommends bluez powerdevil rfkill maliit-keyboard
+fail=""
+for pkg in bluez powerdevil rfkill maliit-keyboard; do
+  dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' || fail="$fail $pkg"
+done
+[ -n "$fail" ] && { echo "ERROR still missing:$fail - check date/WiFi, rerun" >&2; exit 1; }
+systemctl enable --now bluetooth.service || { echo "ERROR bluetooth.service failed"; systemctl status bluetooth.service --no-pager; exit 1; }
 rfkill unblock bluetooth || true
-echo "installed. Now: oscaro-bt --scan ; oscaro-brightness 30 ; oscaro-brightness 80"
+# Slider backend: powerdevil user service for kali
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user restart plasma-powerdevil.service 2>/dev/null || echo "WARN powerdevil user service restart failed (starts with Plasma)"
+echo "OK bluez+powerdevil installed. Now: oscaro-bt --scan"
 echo "restart Plasma for slider: oscaro-session plasma"
 EOFIX
 chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness" "$R/usr/local/sbin/oscaro-fix-bt-brightness"
