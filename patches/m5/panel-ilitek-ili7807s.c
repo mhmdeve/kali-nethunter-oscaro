@@ -70,6 +70,11 @@ __weak int ili7807s_touch_load_fw(void)
 {
 	return 0;
 }
+int ili7807s_touch_unload_fw(void);
+__weak int ili7807s_touch_unload_fw(void)
+{
+	return 0;
+}
 
 #define DSC_BPG_OFFSET(x)	((u8)((x) & DSC_RANGE_BPG_OFFSET_MASK))
 
@@ -439,6 +444,10 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	if (ctx.accum_err < 0) {
+		dev_err(&pinfo->dsi->dev,
+			"prepare failed accum_err=%d, unwinding touch\n",
+			ctx.accum_err);
+		ili7807s_touch_unload_fw();
 		gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
 		if (pinfo->enn_gpio)
 			gpiod_set_value_cansleep(pinfo->enn_gpio, 0);
@@ -459,6 +468,7 @@ err_vddio:
 	 * Host video enable now runs in bridge .enable
 	 * (M5.28 dsi_manager), before panel .enable.
 	 */
+	pr_info("ili7807s: prepare (wake) done\n");
 	return 0;
 }
 
@@ -499,6 +509,7 @@ static int ili7807s_panel_unprepare(struct drm_panel *panel)
 	ili7807s_reg_disable(pinfo->lab);
 	ili7807s_reg_disable(pinfo->vddio);
 
+	pr_info("ili7807s: unprepare (screen off) done\n");
 	return 0;
 }
 

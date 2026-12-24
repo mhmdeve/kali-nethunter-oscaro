@@ -357,14 +357,16 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
 #!/bin/sh
 # M5.14: DSC/PPS exact vs downstream (540x12/2pkt/convert_rgb, rgb_swap_rgb
 # =no swap); fbcon green cursor + white spinner prove green channel OK.
-# Magenta = phoc clear color, shell stuck at splash (no session env/OSK).
+# M5.32: PHOC_DEBUG=all removed - damage-tracking draws magenta
+# overlay over damage (the pink screen since M5.9), damage-whole
+# forced full redraws. Do not re-add.
 # Session script: activation env + squeekboard + phosh foreground.
 exec >>/var/log/oscaro-phosh.log 2>&1
 echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
 ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
-export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PHOC_DEBUG=all WLR_DEBUG=1 G_MESSAGES_DEBUG=all
+export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WLR_DEBUG=1 G_MESSAGES_DEBUG=all
 # glycin bwrap svg loader exit1 crashes phosh. GDK_PIXBUF_DISABLE_GLYCIN
 # does not exist (M5.14 mistake); libglycin 4.0.5 honours this exact var.
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks

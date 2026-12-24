@@ -992,6 +992,19 @@ int ili7807s_touch_load_fw(void)
 }
 EXPORT_SYMBOL_GPL(ili7807s_touch_load_fw);
 
+/* M5.32: panel prepare error unwind. Early hook may have uploaded
+ * FW + enabled vcc_1v8 before DCS init failed; without this,
+ * running/vcc_enabled stay set, next wake hook no-ops and wake
+ * is unrecoverable until reboot. */
+int ili7807s_touch_unload_fw(void);
+int ili7807s_touch_unload_fw(void)
+{
+	if (!ili_instance)
+		return -ENODEV;
+	return ili_panel_unpreparing(&ili_instance->follower);
+}
+EXPORT_SYMBOL_GPL(ili7807s_touch_unload_fw);
+
 /* ---- debugfs ---------------------------------------------------------- */
 
 static int ili_status_show(struct seq_file *s, void *unused)
