@@ -1,38 +1,20 @@
 #!/usr/bin/env python3
-"""Strip the oplus FwUp container from the NT36672C touch firmware.
+"""Extract TD4377 touch firmware from OnePlusOSS oscar-21707-tp.dtsi.
 
-Stock odm/firmware/tp/21708/FW_NF_NT36672C_TIANMA.img is wrapped:
-  0x00  "FwUp" magic
-  0x0c  inner firmware size (le32)
-  0x14  source path string "tp/20121/FW_NF_NT36672C_TIANMA.img"
-  0x50  inner Novatek bin (ILM/DLM header, NVT end flag, bin checksum)
-  tail  0x80 signature bytes
-Downstream request_firmware_select() strips header+tail before the
-touch driver sees the blob; this script does the same at build time.
-
-The blob is proprietary: extracted locally, verified, never committed.
-
-Usage:
-  python3 scripts/extract-touch-fw.py <FW_NF_NT36672C_TIANMA.img> [outdir]
-
-Writes <outdir>/novatek/FW_NF_NT36672C_TIANMA.bin.
-Default outdir: src/firmware-cache (gitignored via src/).
+Oscar overlay-common describes synaptics@0 td4377 + ilitek@1 only;
+there is no novatek node for oscar (M5.22). Blob is firmware-data-0
+inside synaptics@0 (AB258_DS_TD01 TouchComm container, 153759 bytes).
+Usage: extract-touch-fw.py <oscar-21707-tp.dtsi> [outdir]
+Writes <outdir>/synaptics/AB258_DS_TD01.bin. Blob never committed.
 """
 import hashlib
 import pathlib
+import re
 import struct
 import sys
+import zlib
 
-EXPECTED_OUTER = (139472,
-                  "e1f3eb9b69acaf22f84e5dd4ee5376b3945bc63a676f76022bb287b4107598b6")
-EXPECTED_INNER = (139264,
-                  "e44e4ea6d7d1dd23b10ee26a31b50a39cf111f618a75ea5b2335f6e2ca489ada")
-FWUP_HEADER = 0x50
-
-
-def bin_checksum(data):
-    length = len(data) - 5
-    return (~(sum(data[:length + 1]) + length) + 1) & 0xFFFFFFFF
+EXPECTED_SIZE = 153759
 
 
 def main():
@@ -41,33 +23,38 @@ def main():
     src = pathlib.Path(sys.argv[1])
     outdir = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else \
         pathlib.Path(__file__).resolve().parent.parent / "src/firmware-cache"
-    blob = src.read_bytes()
-    size, sha = EXPECTED_OUTER
-    if len(blob) != size or hashlib.sha256(blob).hexdigest() != sha:
-        sys.exit(f"ERROR outer: size={len(blob)} sha256="
-                 f"{hashlib.sha256(blob).hexdigest()} != {size}/{sha}")
-    if blob[:4] != b"FwUp":
-        sys.exit("ERROR: missing FwUp magic")
-    inner_size = struct.unpack_from("<I", blob, 0x0C)[0]
-    inner = blob[FWUP_HEADER:FWUP_HEADER + inner_size]
-    size, sha = EXPECTED_INNER
-    if len(inner) != size or hashlib.sha256(inner).hexdigest() != sha:
-        sys.exit(f"ERROR inner: size={len(inner)} sha256="
-                 f"{hashlib.sha256(inner).hexdigest()} != {size}/{sha}")
-    if bin_checksum(inner) != struct.unpack_from("<I", inner,
-                                                  len(inner) - 4)[0]:
-        sys.exit("ERROR inner: Novatek bin checksum mismatch")
-    need = None
-    for i in range(len(inner) // 4096, 0, -1):
-        if inner[i * 4096 - 3:i * 4096] in (b"NVT", b"MOD"):
-            need = i * 4096
-            break
-    if not need or inner[need - 4096] + inner[need - 4095] != 0xFF:
-        sys.exit("ERROR inner: NVT end flag / fw ver check failed")
-    dst = outdir / "novatek/FW_NF_NT36672C_TIANMA.bin"
+    text = src.read_text(errors="ignore")
+    node = text[text.index("synaptics@0"):]
+    m = re.search(r"firmware-data-0\s*=\s*/bits/\s*8\s*<([^>]*)>", node)
+    if not m:
+        sys.exit("ERROR: synaptics firmware-data-0 not found")
+    blob = bytes(int(x, 0) for x in m.group(1).split())
+    if len(blob) != EXPECTED_SIZE:
+        sys.exit(f"ERROR size {len(blob)} != {EXPECTED_SIZE}")
+    if struct.unpack_from("<I", blob, 0)[0] != 0x4818472b:
+        sys.exit("ERROR container magic")
+    n = struct.unpack_from("<I", blob, 4)[0]
+    found = []
+    for i in range(n):
+        off = struct.unpack_from("<I", blob, 8 + i * 4)[0]
+        d = blob[off:off + 36]
+        if len(d) < 36 or struct.unpack_from("<I", d, 0)[0] != 0x7c05e516:
+            continue
+        name = d[4:20].split(b"\0")[0].decode()
+        length = struct.unpack_from("<I", d, 28)[0]
+        crc = struct.unpack_from("<I", d, 32)[0]
+        content = blob[off + 36:off + 36 + length]
+        if zlib.crc32(content) & 0xffffffff != crc:
+            sys.exit(f"ERROR crc {name}")
+        found.append(f"{name}({length})")
+    for need in ("ROMBOOT_APP_CODE", "APP_CONFIG", "DISPLAY"):
+        if not any(f.startswith(need) for f in found):
+            sys.exit(f"ERROR missing area {need}: {found}")
+    dst = outdir / "synaptics/AB258_DS_TD01.bin"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(inner)
-    print(f"NT36672C TIANMA: {len(inner)} bytes -> {dst}")
+    dst.write_bytes(blob)
+    print(f"TD4377 AB258_DS_TD01: {len(blob)} bytes sha256="
+          f"{hashlib.sha256(blob).hexdigest()} areas={found} -> {dst}")
 
 
 if __name__ == "__main__":

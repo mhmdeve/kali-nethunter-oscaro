@@ -418,7 +418,7 @@
 	 * TM): compatible novatek,nf_nt36672c, reg 0, 15MHz, irq
 	 * gpio22, reset gpio21 -- same wiring as 21707 overlay. */
 	touchscreen@0 {
-		compatible = "novatek,nf_nt36672c";
+		compatible = "synaptics,td4377";
 		reg = <0>;
 		spi-max-frequency = <9600000>; /* M5.20: was 15MHz, chip-id read 0 */
 		/* M5.15 IRQ0 fix: overlay interrupts=<22 0x0> irq-gpio=<&tlmm 22
@@ -436,7 +436,7 @@
 		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		wakeup-source;
 		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
-		firmware-name = "novatek/FW_NF_NT36672C_TIANMA.bin";
+		firmware-name = "synaptics/AB258_DS_TD01.bin";
 		/* M5.21: touch IO rail. Downstream common driver
 		 * regulator_get "vcc_1v8" 1.8V/200mA + "vdd_2v8"
 		 * (touchpanel_common_driver init_power_control);
@@ -447,10 +447,18 @@
 		 * consumer and could be disabled unused: display
 		 * (lab/ibb bias) lived, touch SPI read 0x00. */
 		vcc_1v8-supply = <&pm6125_l13>;
-		touchscreen-size-x = <1080>;
-		touchscreen-size-y = <2412>;
+		touchscreen-size-x = <4320>;
+		touchscreen-size-y = <9648>;
 		/* NT36672C reports display pixels (12-bit or high-reso) */
 		touchpanel,display-coords = <1080 2412>;
+	};
+};
+
+&i2c10 {
+	status = "okay"; /* qupv3_se10: LCD bias 0x3e + WL2868C camera 0x2f */
+	lcd-bias@3e {
+		compatible = "qualcomm,i2c_lcd_bias";
+		reg = <0x3e>;
 	};
 };
 
@@ -1060,6 +1068,7 @@
 				 * external bias (ENP53/ENN99 + WL2868C),
 				 * no PMIC lcdb node on oscar. */
 				vddio-supply = <&pm6125_l13>;
+				bias-i2c = <&i2c10>; /* 0x3e +-5.5V, M5.22 */
 
 				pinctrl-names = "default";
 				pinctrl-0 = <&panel_pins>;

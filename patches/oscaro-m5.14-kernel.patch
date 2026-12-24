@@ -153,19 +153,19 @@
  
  endif
 +
-+config TOUCHSCREEN_NOVATEK_NT36672C_SPI
-+	tristate "Novatek NT36672C no-flash SPI touchscreen (oscaro)"
++config TOUCHSCREEN_SYNAPTICS_TD4377_SPI
++	tristate "Synaptics TD4377 TouchComm SPI touchscreen (oscaro)"
 +	depends on SPI
 +	select DRM_PANEL
 +	help
-+	  NT36672C TDDI touch, host-downloaded firmware (oscaro).
++	  TD4377 TDDI touch, host-downloaded firmware (oscaro).
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -119,3 +119,4 @@
  obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
  obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
  obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
-+obj-$(CONFIG_TOUCHSCREEN_NOVATEK_NT36672C_SPI) += novatek-nt36672c-spi.o
++obj-$(CONFIG_TOUCHSCREEN_SYNAPTICS_TD4377_SPI) += synaptics-td4377-spi.o
 --- a/drivers/net/wireless/ath/ath10k/qmi.c
 +++ b/drivers/net/wireless/ath/ath10k/qmi.c
 @@ -29,6 +29,147 @@

@@ -39,6 +39,8 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/i2c.h>
+#include <linux/of.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
@@ -71,6 +73,7 @@ struct ili7807s_panel {
 	 */
 	struct gpio_desc *enp_gpio;
 	struct gpio_desc *enn_gpio;
+	struct i2c_adapter *bias_i2c; /* 0x3e LCD bias, se10 */
 };
 
 static inline struct ili7807s_panel *
@@ -247,6 +250,35 @@ static void ili7807s_off_cmds(struct mipi_dsi_multi_context *ctx)
 	mipi_dsi_msleep(ctx, 83);
 }
 
+/* M5.22: LCD bias chip I2C 0x3e (oscar overlay-common lcd_bias_i2c@3e
+ * on qupv3_se10, ENP53/ENN99). Downstream dsi_panel.c project
+ * 21341/21141 ili7807s: lcd_bias_set_vspn(1,0,5500) = +-5.5V, panel
+ * regulators skipped. POR default is +-5.4V; program exact:
+ * 0x00/0x01 DAC 0x0f = 4.0+15*0.1, 0x03=0x43, 0x04=0x01, 0x21=0.
+ * WL2868C@0x2f is camera PMIC, not display/touch. */
+static void ili7807s_bias_program(struct ili7807s_panel *pinfo)
+{
+	static const u8 regs[][2] = {
+		{ 0x00, 0x0f }, { 0x01, 0x0f }, { 0x03, 0x43 },
+		{ 0x04, 0x01 }, { 0x21, 0x00 },
+	};
+	int i;
+
+	if (!pinfo->bias_i2c)
+		return;
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		struct i2c_msg msg = {
+			.addr = 0x3e, .flags = 0, .len = 2,
+			.buf = (u8 *)regs[i],
+		};
+		int ret = i2c_transfer(pinfo->bias_i2c, &msg, 1);
+
+		dev_info(&pinfo->dsi->dev, "lcd bias reg %02x=%02x ret %d\n",
+			 regs[i][0], regs[i][1], ret);
+		msleep(1);
+	}
+}
+
 static int ili7807s_panel_prepare(struct drm_panel *panel)
 {
 	/* M5.16: power-button wake trace - prepare must rerun on DPMS on */
@@ -272,8 +304,11 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	msleep(20);
 	if (pinfo->enp_gpio)
 		gpiod_set_value_cansleep(pinfo->enp_gpio, 1);
+	msleep(1); /* ENP before ENN, downstream bias sequence */
 	if (pinfo->enn_gpio)
 		gpiod_set_value_cansleep(pinfo->enn_gpio, 1);
+	ili7807s_bias_program(pinfo);
+	msleep(5);
 	/* ibb post-on sleep is 20ms in the labibb supply entry. */
 	msleep(20);
 
@@ -553,6 +588,17 @@ static int ili7807s_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(pinfo->enn_gpio))
 		return dev_err_probe(dev, PTR_ERR(pinfo->enn_gpio),
 				     "failed to get enn gpio\n");
+
+	{
+		struct device_node *np = of_parse_phandle(dev->of_node,
+							 "bias-i2c", 0);
+
+		if (np) {
+			pinfo->bias_i2c = of_find_i2c_adapter_by_node(np);
+			of_node_put(np);
+		}
+		dev_info(dev, "lcd bias i2c adapter %p\n", pinfo->bias_i2c);
+	}
 
 	pinfo->base.backlight = ili7807s_create_backlight(dsi);
 	if (IS_ERR(pinfo->base.backlight))
