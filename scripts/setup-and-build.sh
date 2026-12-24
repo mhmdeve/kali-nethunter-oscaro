@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.29"
+VER="${KVER}-oscaro-m5.30"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -174,6 +174,32 @@ else:
 PYEOF2
 grep -q "dsi_mgr_bridge_enable" "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" || {
   echo "ERROR dsi_manager M5.28 enable missing" >&2; exit 1; }
+# M5.30: DSI PLL lock fail on M5.29 black boot (dsi_err status5 =
+# TIMEOUT|FIFO). 7nm vco_prepare only reprogrammed the cached VCO
+# rate when the decimal divider read back 0; stale nonzero regs
+# (GDSC/CX collapse, MX vote race across the long panel prepare
+# with real touch FW upload) start an unprogrammed/stale PLL and
+# lock fails. Mirror dsi_pll_10nm_vco_prepare, which always calls
+# vco_set_rate before starting the PLL. Kernel patch carries it
+# for fresh trees; apply idempotently to incremental trees.
+python3 - "$K/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c" <<'PYEOF3'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("\tif (pll_7nm->vco_current_rate &&\n"
+       "\t    !(readl(pll_7nm->phy->pll_base +\n"
+       "\t\t    REG_DSI_7nm_PHY_PLL_DECIMAL_DIV_START_1) & 0xff)) {\n")
+new = "\tif (pll_7nm->vco_current_rate) { /* M5.30 always reprogram */\n"
+if old in s:
+    open(p, "w").write(s.replace(old, new, 1))
+    print("dsi_phy_7nm vco_prepare always reprograms VCO (M5.30)")
+elif new in s:
+    print("dsi_phy_7nm vco_prepare already always reprograms")
+else:
+    sys.exit("ERROR dsi_phy_7nm vco_prepare block not recognised")
+PYEOF3
+grep -q "M5.30 always reprogram" "$K/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c" || {
+  echo "ERROR dsi_phy_7nm M5.30 PLL reprogram missing" >&2; exit 1; }
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 # M5.27: fitted touch is ILI7807S (tp_judge_ic_match substring
@@ -242,7 +268,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.29.config)"
+log "Configuring kernel (oscaro-m5.30.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 

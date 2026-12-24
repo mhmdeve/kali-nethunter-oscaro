@@ -98,21 +98,19 @@
  		if (!msm_dsi_host_version_geq(msm_host, MSM_DSI_VER_MAJOR_6G,
 --- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
 +++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
-@@ -497,6 +497,23 @@
+@@ -497,6 +497,21 @@
  	if (pll_7nm->slave)
  		dsi_pll_enable_pll_bias(pll_7nm->slave);
  
 +	/*
-+	 * Oscar o M5.4: if the PLL registers were lost (GDSC/CX power
-+	 * collapse before first prepare, dec/frac read back 0, lock
-+	 * status 0), reprogram the cached VCO rate before starting
-+	 * the PLL, mirroring dsi_pll_10nm_vco_prepare() which always
-+	 * calls vco_set_rate(). Without this, prepare starts an
-+	 * unprogrammed PLL and lock always fails.
++	 * Oscar o M5.4/M5.30: always reprogram the cached VCO rate
++	 * before starting the PLL, mirroring
++	 * dsi_pll_10nm_vco_prepare() which always calls
++	 * vco_set_rate(). PLL registers can be lost or stale after
++	 * GDSC/CX collapse / MX vote changes (M5.29: PLL lock fail,
++	 * dsi_err status5, black); starting a stale PLL never locks.
 +	 */
-+	if (pll_7nm->vco_current_rate &&
-+	    !(readl(pll_7nm->phy->pll_base +
-+		    REG_DSI_7nm_PHY_PLL_DECIMAL_DIV_START_1) & 0xff)) {
++	if (pll_7nm->vco_current_rate) { /* M5.30 always reprogram */
 +		rc = dsi_pll_7nm_vco_set_rate(hw, pll_7nm->vco_current_rate,
 +					      VCO_REF_CLK_RATE);
 +		if (rc)
