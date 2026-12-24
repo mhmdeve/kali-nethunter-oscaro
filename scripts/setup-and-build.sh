@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.43"
+VER="${KVER}-oscaro-m5.44"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -470,7 +470,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.43.config)"
+log "Configuring kernel (oscaro-m5.44.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -650,7 +650,7 @@ struct.pack_into("<III", tables, 40, 0, 1, 0)      # first, num, group
 struct.pack_into("<QII", tables, 52, 2048, 0, 0)   # sectors, type, pad
 struct.pack_into("<Q", tables, 52 + 12, 4096)      # target_data sector
 struct.pack_into("<I", tables, 52 + 20, 0)         # target_source
-struct.pack_into("<Q", tables, 76, 0)              # first_logical_sector
+struct.pack_into("<Q", tables, 76, 2048)           # first_logical_sector (must NOT be added to target_data, M5.44)
 for doff, vals in ((80, (0, 1, 52)), (92, (52, 1, 24)),
                    (104, (76, 0, 0)), (116, (76, 1, 64))):
     struct.pack_into("<III", img, hdr + doff, *vals)
@@ -681,7 +681,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.43.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.44.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # GPU off by default (reboot A/B); add oscaro.gpu=1 here to test zap/GPU.

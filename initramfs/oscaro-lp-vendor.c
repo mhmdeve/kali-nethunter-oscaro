@@ -109,7 +109,17 @@ int main(int argc, char **argv)
 				if (type != 0 || !sectors) { ok = 0; break; }
 				if (src >= b_num) { ok = 0; break; }
 				first_sector = le64(tables + b_off + src * b_sz);
-				offs[j] = (first_sector + data) * 512;
+				/* M5.44: target_data is ALREADY the absolute
+				 * physical sector (metadata_format.h: "The
+				 * sector on the physical partition";
+				 * fs_mgr_dm_linear DmTargetLinear uses
+				 * extent.target_data directly). Adding
+				 * first_logical_sector double-counted it:
+				 * M5.42 device found vendor_a/b (2 extents,
+				 * 555474944B) but erofs superblock invalid
+				 * on the concatenated image. */
+				(void)first_sector;
+				offs[j] = data * 512;
 				szs[j] = sectors * 512; total += szs[j];
 			}
 			if (!ok || !total) continue;
