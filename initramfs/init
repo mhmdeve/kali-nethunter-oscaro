@@ -103,6 +103,7 @@ oscaro_extract_zap() {
   [ -n "$LOOP" ] && losetup -r -o "$VOFF" "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log | tee /dev/kmsg; return 1; }
   if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
     cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1 | tee /dev/kmsg
+    cp /mnt/vendor/firmware/a630_sqe.fw /lib/firmware/qcom/ 2>&1 | tee /dev/kmsg # M5.48 exact vendor SQE, not linux-firmware copy
     umount /mnt/vendor
   else
     echo "OSCARO M5.42 zap: vendor erofs mount failed:" | tee /dev/kmsg

@@ -630,7 +630,14 @@
 			      "alt_mem_iface", "gmu", "xo";
 		iommus = <&adreno_smmu 0>;
 		operating-points-v2 = <&gpu_opp_table>;
-		power-domains = <&rpmpd SM6375_VDDCX>;
+		/* M5.48: core rail is GX (downstream vdd-parent=S8A_LEVEL
+		 * blair.dtsi, vdd=gpu_gx_gdsc, vddcx=gpu_cx_gdsc). Voting
+		 * only VDDCX (sm6115 template, no GX domain there) left GX
+		 * at gpucc low_svs while devfreq initial_freq=fast_rate ran
+		 * max OPP clock: M5.47 CP hang rptr=0 + malformed fonts.
+		 * Vote GX+CX, required-opps duplicated in same order. */
+		power-domains = <&rpmpd SM6375_VDDGX>,
+				<&rpmpd SM6375_VDDCX>;
 		qcom,gmu = <&gmu>;
 		nvmem-cells = <&gpu_speed_bin>;
 		nvmem-cell-names = "speed_bin";
@@ -646,42 +653,42 @@
 
 			opp-266000000 {
 				opp-hz = /bits/ 64 <266000000>;
-				required-opps = <&rpmpd_opp_low_svs>;
+				required-opps = <&rpmpd_opp_low_svs>, <&rpmpd_opp_low_svs>;
 				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-390000000 {
 				opp-hz = /bits/ 64 <390000000>;
-				required-opps = <&rpmpd_opp_svs>;
+				required-opps = <&rpmpd_opp_svs>, <&rpmpd_opp_svs>;
 				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-490000000 {
 				opp-hz = /bits/ 64 <490000000>;
-				required-opps = <&rpmpd_opp_svs_plus>;
+				required-opps = <&rpmpd_opp_svs_plus>, <&rpmpd_opp_svs_plus>;
 				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-650000000 {
 				opp-hz = /bits/ 64 <650000000>;
-				required-opps = <&rpmpd_opp_nom>;
+				required-opps = <&rpmpd_opp_nom>, <&rpmpd_opp_nom>;
 				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-700000000 {
 				opp-hz = /bits/ 64 <700000000>;
-				required-opps = <&rpmpd_opp_nom_plus>;
+				required-opps = <&rpmpd_opp_nom_plus>, <&rpmpd_opp_nom_plus>;
 				opp-supported-hw = <0xf>; /* blair bin148 max 700 NOM_L1 */
 			};
 			opp-770000000 {
 				opp-hz = /bits/ 64 <770000000>;
-				required-opps = <&rpmpd_opp_nom_plus>;
+				required-opps = <&rpmpd_opp_nom_plus>, <&rpmpd_opp_nom_plus>;
 				opp-supported-hw = <0x7>;
 			};
 			opp-840000000 {
 				opp-hz = /bits/ 64 <840000000>;
-				required-opps = <&rpmpd_opp_turbo>;
+				required-opps = <&rpmpd_opp_turbo>, <&rpmpd_opp_turbo>;
 				opp-supported-hw = <0x7>;
 			};
 			opp-900000000 {
 				opp-hz = /bits/ 64 <900000000>;
-				required-opps = <&rpmpd_opp_turbo_no_cpr>;
+				required-opps = <&rpmpd_opp_turbo_no_cpr>, <&rpmpd_opp_turbo_no_cpr>;
 				opp-supported-hw = <0x3>;
 			};
 		};

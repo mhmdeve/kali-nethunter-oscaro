@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.47"
+VER="${KVER}-oscaro-m5.48"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -345,6 +345,26 @@ grep -q "M5.35 blair bin148" "$K/drivers/gpu/drm/msm/adreno/a6xx_catalog.c" || {
 grep -q "a6xx_gmuwrapper_funcs" "$K/drivers/gpu/drm/msm/adreno/a6xx_catalog.c" || {
   echo "ERROR a6xx_catalog gmuwrapper funcs missing (zap/GPU)" >&2; exit 1; }
 echo "a6xx_catalog M5.35 GPU assert OK"
+# M5.48: gpucc GX freq table missing 700MHz (blair bin148 max
+# OPP); RCG set_rate(700M) would round to a neighbouring rate
+# with nom_plus corner. Add exact entry (div2, PLL0 reprogram).
+python3 - "$K/drivers/clk/qcom/gpucc-sm6375.c" <<'PYEOF48'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "\tF(650000000, P_GPU_CC_PLL0_OUT_EVEN, 2, 0, 0),\n"
+new = old + "\tF(700000000, P_GPU_CC_PLL0_OUT_EVEN, 2, 0, 0), /* M5.48 blair bin148 */\n"
+if "M5.48 blair bin148" in s:
+    print("gpucc-sm6375 700MHz already present")
+elif s.count(old) == 1:
+    open(p, "w").write(s.replace(old, new, 1))
+    print("gpucc-sm6375 700MHz added (M5.48)")
+else:
+    sys.exit("ERROR gpucc-sm6375 GX freq table not recognised")
+PYEOF48
+grep -q "M5.48 blair bin148" "$K/drivers/clk/qcom/gpucc-sm6375.c" || {
+  echo "ERROR gpucc-sm6375 700MHz missing" >&2; exit 1; }
+echo "gpucc-sm6375 M5.48 700MHz OK"
 # M5.35 WAKE symmetry: host_enable moved to bridge .enable
 # (M5.28) but host_disable stayed in post_disable, which runs
 # AFTER panel unprepare (prepare_prev_first reversal) - panel
@@ -483,11 +503,19 @@ echo "M5.46 GPU DT status=$GPU_DT (default on, OSCARO_GPU=0 to disable)"
 # page tables break (msm_iommu "No per-process page tables").
 grep -q '"qcom,adreno-smmu"' "$KDTS" || { echo "ERROR M5.47 adreno-smmu compatible missing in DTS" >&2; exit 1; }
 echo "M5.47 adreno-smmu compatible OK"
+# M5.48: GPU must vote VDDGX (core rail, downstream
+# vdd-parent=S8A) + VDDCX; VDDCX-only left GX at low_svs
+# while devfreq initial_freq=fast_rate: CP hang + bad fonts.
+grep -q "power-domains = <&rpmpd SM6375_VDDGX>" "$KDTS" || {
+  echo "ERROR M5.48 GPU VDDGX power-domain missing in DTS" >&2; exit 1; }
+grep -q "required-opps = <&rpmpd_opp_turbo_no_cpr>, <&rpmpd_opp_turbo_no_cpr>" "$KDTS" || {
+  echo "ERROR M5.48 GPU duplicated required-opps missing" >&2; exit 1; }
+echo "M5.48 GPU VDDGX+VDDCX vote OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.47.config)"
+log "Configuring kernel (oscaro-m5.48.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -698,7 +726,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.47.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.48.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
