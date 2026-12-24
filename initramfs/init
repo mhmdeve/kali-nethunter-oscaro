@@ -252,18 +252,32 @@ fi
 for r in /sys/class/remoteproc/remoteproc*; do
   [ -e "$r/name" ] && echo "rproc $r name=$(cat $r/name) state=$(cat $r/state 2>/dev/null) fw=$(cat $r/firmware 2>/dev/null)"
 done
-sleep 5
+# M5.37 WiFi restore: wlan0 worked M3/M4 (modem+wlan_pd via
+# rmtfs -s), later missing. ath10k_snoc probe only registers
+# WLFW QMI lookup; wlan0 appears when modem wlan_pd starts.
+# Wait for it, log modem state, retry modem start once.
+for i in $(seq 1 30); do [ -e /sys/class/net/wlan0 ] && break; sleep 1; done
 ls /sys/class/net/ /sys/class/bluetooth/ 2>/dev/null
-# M5.35 WiFi: wlan0 missing, ath10k no probe - log + reprobe once.
 echo "wifi dev: $(ls -ld /sys/bus/platform/devices/c800000.wifi 2>&1)"
 echo "wifi driver: $(readlink /sys/bus/platform/devices/c800000.wifi/driver 2>&1)"
-cat /sys/kernel/debug/devices_deferred 2>/dev/null | grep -i wifi
-if [ ! -e /sys/class/net/wlan0 ] && [ -e /sys/bus/platform/drivers/ath10k_snoc/bind ]; then
-  echo "wifi: no wlan0, binding ath10k_snoc c800000.wifi"
-  echo c800000.wifi > /sys/bus/platform/drivers/ath10k_snoc/bind 2>&1
-  sleep 3; ls /sys/class/net/ 2>/dev/null
+for r in /sys/class/remoteproc/remoteproc*; do
+  [ -e "$r/name" ] && echo "rproc name=$(cat $r/name) state=$(cat $r/state 2>/dev/null)" | tee /dev/kmsg
+done
+if [ ! -e /sys/class/net/wlan0 ]; then
+  echo "OSCARO M5.37 no wlan0 after 30s, retrying modem start" | tee /dev/kmsg
+  cat /tmp/rmtfs.log /tmp/tqftpserv.log 2>/dev/null | tail -30
+  for r in /sys/class/remoteproc/remoteproc*; do
+    case "$(cat $r/name 2>/dev/null)" in *mss*|*modem*)
+      if [ "$(cat $r/state 2>/dev/null)" != running ]; then
+        echo start > $r/state 2>&1
+      fi ;;
+    esac
+  done
+  for i in $(seq 1 30); do [ -e /sys/class/net/wlan0 ] && break; sleep 1; done
 fi
-dmesg | grep -iE "remoteproc|wlfw|ath10k|hci|qca|PDM" | tail -40
+echo "OSCARO M5.37 wlan0 present=$([ -e /sys/class/net/wlan0 ] && echo 1 || echo 0) uptime=$(cat /proc/uptime)" | tee /dev/kmsg
+ls /sys/class/net/ 2>/dev/null
+dmesg | grep -iE "remoteproc|wlfw|ath10k|hci|qca|PDM|servreg|pd-mapper" | tail -40
 
 echo "=== OSCARO M5.14 feature dump ==="
 cat /proc/partitions
@@ -425,19 +439,44 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       mkdir -p /mnt/root/usr/local/sbin /mnt/root/etc/systemd/system/multi-user.target.wants
       cp /usr/sbin/rmtfs /usr/sbin/tqftpserv /mnt/root/usr/local/sbin/ 2>/dev/null
       chmod 755 /mnt/root/usr/local/sbin/rmtfs /mnt/root/usr/local/sbin/tqftpserv 2>/dev/null
-      cat > /mnt/root/etc/systemd/system/oscaro-modem.service <<'EOM'
+      cat > /mnt/root/etc/systemd/system/oscaro-tqftpserv.service <<'EOM'
 [Unit]
-Description=Oscar o modem rmtfs/tqftpserv (WiFi wlan_pd)
+Description=Oscar o tqftpserv (modem EFS)
 After=local-fs.target
 [Service]
-ExecStartPre=/bin/sh -c "pgrep -x tqftpserv || /usr/local/sbin/tqftpserv &"
-ExecStart=/bin/sh -c "pgrep -x rmtfs || exec /usr/local/sbin/rmtfs -r -P -s -v"
-Restart=on-failure
+ExecStart=/usr/local/sbin/tqftpserv
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
+EOM
+      cat > /mnt/root/etc/systemd/system/oscaro-modem.service <<'EOM'
+[Unit]
+Description=Oscar o rmtfs (modem start, WiFi wlan_pd)
+After=local-fs.target oscaro-tqftpserv.service
+Wants=oscaro-tqftpserv.service
+[Service]
+ExecStart=/usr/local/sbin/rmtfs -r -P -s -v
+Restart=always
 RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOM
       ln -sf /etc/systemd/system/oscaro-modem.service /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-modem.service
+      ln -sf /etc/systemd/system/oscaro-tqftpserv.service /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-tqftpserv.service
+      # M5.37 oscaro-wifi helper (was rootfs-image only, lost)
+      cat > /mnt/root/usr/local/sbin/oscaro-wifi <<'EOW'
+#!/bin/sh
+# oscaro-wifi "SSID" "PASSWORD"  |  oscaro-wifi scan
+if [ "$1" = scan ] || [ -z "$1" ]; then
+  nmcli device wifi list; exit $?
+fi
+[ -e /sys/class/net/wlan0 ] || { echo "ERROR no wlan0: dmesg | grep -iE 'remoteproc|wlfw|ath10k'"; exit 1; }
+nmcli device wifi connect "$1" password "$2" ifname wlan0
+EOW
+      chmod 755 /mnt/root/usr/local/sbin/oscaro-wifi
+      ln -sf /usr/local/sbin/oscaro-wifi /mnt/root/usr/local/bin/oscaro-wifi 2>/dev/null
+      mkdir -p /mnt/root/usr/local/bin; ln -sf /usr/local/sbin/oscaro-wifi /mnt/root/usr/local/bin/oscaro-wifi
       ls -l /mnt/root/usr/local/sbin/rmtfs /mnt/root/usr/local/sbin/tqftpserv 2>&1
       # Glycin sandbox off for every session, not just phosh service
       mkdir -p /mnt/root/etc/environment.d
