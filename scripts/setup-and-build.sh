@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.54"
+VER="${KVER}-oscaro-m5.55"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -573,6 +573,21 @@ done
 bash -n "$REPO/scripts/pc-usb-internet.sh" || {
   echo "ERROR M5.54 pc-usb-internet.sh syntax" >&2; exit 1; }
 echo "M5.54 usb-internet phone->PC NAT OK"
+# M5.55 BT still dead + brightness slider dead: BT node had no
+# 32k sleep clock (hci_qca susclk); panel bl write now re-asserts
+# WRCTRLD 0x2c + readback log; helpers verbose + one-command
+# daemon install (bluez/powerdevil omitted by manual apt line).
+grep -A3 "swctrl-gpios" "$KDTS" | grep -q "clocks = <&sleep_clk>" || {
+  echo "ERROR M5.55 BT sleep_clk missing in DTS" >&2; exit 1; }
+grep -q "MIPI_DCS_GET_DISPLAY_BRIGHTNESS" "$REPO/patches/m5/panel-ilitek-ili7807s.c" || {
+  echo "ERROR M5.55 panel bl readback missing" >&2; exit 1; }
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "oscaro-fix-bt-brightness" "$f" || {
+    echo "ERROR M5.55 fix helper missing in $f" >&2; exit 1; }
+  grep -q "verbose BT verdict" "$f" || {
+    echo "ERROR M5.55 verbose oscaro-bt missing in $f" >&2; exit 1; }
+done
+echo "M5.55 BT sleep-clk + brightness readback OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -788,7 +803,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

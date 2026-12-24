@@ -788,6 +788,10 @@
 		/* downstream blair.dtsi bt_wcn3990: bt-sw-ctrl-gpio tlmm69,
 		 * io=L9A xtal=L16A core/RFA=L2A pa/CH0=L23A (+CH1=L21A icnss) */
 		swctrl-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		/* M5.55: WCN3990 32.768kHz sleep clock (binding
+		 * qcom,wcn3990-bt clocks; hci_qca susclk). Was
+		 * absent, chip had no LP clock. */
+		clocks = <&sleep_clk>;
 		vddio-supply = <&pm6125_l9>;
 		vddxo-supply = <&pm6125_l16>;
 		vddrf-supply = <&pm6125_l2>;

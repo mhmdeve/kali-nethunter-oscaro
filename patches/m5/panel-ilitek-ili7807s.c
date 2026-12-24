@@ -622,12 +622,26 @@ static int ili7807s_bl_update_status(struct backlight_device *bl)
 	if (brightness && brightness < 13)
 		brightness = 13;
 
-	/* bl-dsc-cmd-state = "dsi_lp_mode" (panel dtsi:314) */
+	/* bl-dsc-cmd-state = "dsi_lp_mode" (panel dtsi:314).
+	 * M5.55: on-cmd sets WRCTRLD 0x53=0x24 (BCTRL+BL, DD off);
+	 * sibling ili7807s/TD4377 panels use 0x2c (+DD dimming).
+	 * Re-assert 0x2c before WRDISBV so brightness control is
+	 * provably on, then read back 0x52/0x54: log shows whether
+	 * panel accepted the value (userspace vs DCS verdict). */
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	{ u8 ctrl = 0x2c; mipi_dsi_dcs_write(dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, &ctrl, 1); }
 	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	{
+		u8 rb[2] = { 0, 0 }, ctrl = 0;
+		int r1 = mipi_dsi_dcs_read(dsi,
+			MIPI_DCS_GET_DISPLAY_BRIGHTNESS, rb, sizeof(rb));
+		int r2 = mipi_dsi_dcs_read(dsi,
+			MIPI_DCS_GET_CONTROL_DISPLAY, &ctrl, sizeof(ctrl));
+		pr_info("ili7807s: bl write brightness=%u power=%d state=%d ret=%d readback=%u (r=%d) ctrl=0x%02x (r=%d)\n",
+			brightness, bl->props.power, bl->props.state, ret,
+			(rb[0] << 8) | rb[1], r1, ctrl, r2);
+	}
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-	pr_info("ili7807s: bl write brightness=%u power=%d state=%d ret=%d\n",
-		brightness, bl->props.power, bl->props.state, ret);
 	return ret;
 }
 

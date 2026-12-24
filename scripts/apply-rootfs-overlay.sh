@@ -238,23 +238,55 @@ fi
 chown -R 1000:1000 "$R/home/kali/.config" "$R/home/kali/.local" 2>/dev/null
 cat > "$R/usr/local/sbin/oscaro-bt" <<'EOBT'
 #!/bin/sh
-# oscaro-bt: unblock + power on + show (root)
+# oscaro-bt [--scan]: verbose BT verdict + unblock/power (root)
+echo "== hci =="; ls -l /sys/class/bluetooth/ 2>&1
+echo "== rfkill =="; rfkill list bluetooth 2>&1
+echo "== bluez pkg/service =="
+dpkg -l bluez 2>/dev/null | grep '^ii' || echo "MISSING bluez: oscaro-fix-bt-brightness"
+systemctl status bluetooth.service --no-pager 2>&1 | head -5
+echo "== firmware =="; ls -l /usr/lib/firmware/qca/ 2>&1
+echo "== gpio69 swctrl =="; cat /sys/kernel/debug/gpio 2>/dev/null | grep -i "gpio-69\|swctrl" || echo "no debugfs gpio69"
 rfkill unblock bluetooth 2>/dev/null
 systemctl start bluetooth.service 2>/dev/null
-ls /sys/class/bluetooth/; hciconfig -a 2>/dev/null || bluetoothctl show
-bluetoothctl power on; bluetoothctl scan on
+hciconfig -a 2>/dev/null || bluetoothctl show 2>&1
+bluetoothctl power on 2>&1
+[ "$1" = "--scan" ] && timeout 15 bluetoothctl scan on 2>&1
+echo "== dmesg =="; dmesg | grep -iE "hci|bluetooth|qca|wcn3990|crbtfw|crnv" | tail -30
 EOBT
 cat > "$R/usr/local/sbin/oscaro-brightness" <<'EOBL'
 #!/bin/sh
-# oscaro-brightness [0-100]  (no arg: show)
+# oscaro-brightness [0-100]: verbose show/set (root for set)
+echo "== powerdevil =="
+dpkg -l powerdevil 2>/dev/null | grep '^ii' || echo "MISSING powerdevil (Plasma slider dead): oscaro-fix-bt-brightness"
+found=0
 for b in /sys/class/backlight/*; do
   [ -e "$b/max_brightness" ] || continue
+  found=1
   max=$(cat "$b/max_brightness"); cur=$(cat "$b/brightness")
-  echo "$b cur=$cur max=$max $((cur*100/max))%"
-  [ -n "$1" ] && echo $((max*$1/100)) > "$b/brightness" && echo "set $1%"
+  act=$(cat "$b/actual_brightness" 2>/dev/null); pwr=$(cat "$b/bl_power" 2>/dev/null)
+  echo "$b cur=$cur actual=$act max=$max bl_power=$pwr $((cur*100/max))%"
+  ls -l "$b/brightness"
+  if [ -n "$1" ]; then
+    echo $((max*$1/100)) > "$b/brightness" && echo "set $1% rc=0" || echo "set FAILED rc=$?"
+    sleep 1; echo "after: cur=$(cat $b/brightness) actual=$(cat $b/actual_brightness 2>/dev/null)"
+  fi
 done
+[ "$found" = 0 ] && echo "ERROR no /sys/class/backlight device"
+echo "== dmesg =="; dmesg | grep -iE "ili7807s: bl|backlight" | tail -20
 EOBL
-chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness"
+cat > "$R/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
+#!/bin/sh
+# oscaro-fix-bt-brightness: install daemons Plasma slider/BT need.
+# His manual apt line omitted these (--no-install-recommends).
+set -e
+apt update
+apt install -y --no-install-recommends bluez powerdevil rfkill maliit-keyboard
+systemctl enable --now bluetooth.service || true
+rfkill unblock bluetooth || true
+echo "installed. Now: oscaro-bt --scan ; oscaro-brightness 30 ; oscaro-brightness 80"
+echo "restart Plasma for slider: oscaro-session plasma"
+EOFIX
+chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness" "$R/usr/local/sbin/oscaro-fix-bt-brightness"
 # M5.54 share phone WiFi -> PC over USB gadget (init parity).
 mkdir -p "$R/usr/local/bin"
 cat > "$R/usr/local/sbin/oscaro-usb-internet" <<'EOUSB'
