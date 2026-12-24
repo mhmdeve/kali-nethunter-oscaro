@@ -61,14 +61,17 @@ oscaro_extract_zap() {
     # multi-extent vendor: concatenate extents to tmpfs image, loop that
     : > /tmp/vendor.img
     while read -r OFF SZ; do
-      dd if="$sup" of=/tmp/vendor.img bs=1048576 iflag=skip_bytes,count_bytes skip="$OFF" count="$SZ" oflag=append conv=notrunc 2>/dev/null || return 1
+      # busybox dd: no iflag/oflag; extents are 512B-sector aligned
+      dd if="$sup" bs=512 skip=$((OFF/512)) count=$((SZ/512)) >> /tmp/vendor.img 2>/dev/null || return 1
     done < /tmp/lp-vendor.extents
     VDEV=/tmp/vendor.img
   else
     read -r VOFF VSIZE < /tmp/lp-vendor.extents
   fi
   LOOP=$(losetup -f 2>/dev/null)
-  [ -n "$LOOP" ] && losetup -o "$VOFF" ${VSIZE:+--sizelimit "$VSIZE"} "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
+  # busybox losetup: -o offset only, no --sizelimit; erofs superblock
+  # carries filesystem size, sizelimit not needed.
+  [ -n "$LOOP" ] && losetup -o "$VOFF" "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
   if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
     cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1
     umount /mnt/vendor
