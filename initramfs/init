@@ -465,6 +465,34 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       [ -x /mnt/root/usr/lib/systemd/systemd ] || { echo "M5 validate: no systemd exec"; OK=0; }
       [ -x /mnt/root/lib/ld-linux-aarch64.so.1 ] || { echo "M5 validate: no aarch64 linker"; OK=0; }
       [ -e /mnt/root/sbin/init ] || ln -sf /usr/lib/systemd/systemd /mnt/root/sbin/init 2>/dev/null
+      # M5.51 grow userdata fs to full partition, every boot.
+      # Image shipped 8G on 125G userdata; resize was manual-only
+      # (flash.sh hint) so apt hit "No space left" (mandb) with
+      # ~117G free in the partition. Online resize2fs from the
+      # rootfs itself (initramfs carries no e2fsprogs). Bind
+      # /dev+/proc so chroot resize2fs sees the mounted fs in
+      # /proc/mounts and does an ONLINE grow, never offline.
+      # No-op once full. Failure never blocks boot.
+      echo "OSCARO M5.51 userdata grow check" | tee /dev/kmsg
+      df -h /mnt/root 2>/dev/null
+      blockdev --getsize64 /dev/disk/by-partlabel/userdata 2>/dev/null
+      if [ -x /mnt/root/usr/sbin/resize2fs ]; then
+        mkdir -p /mnt/root/dev /mnt/root/proc
+        if mount -o bind /dev /mnt/root/dev 2>/dev/null && \
+           mount -o bind /proc /mnt/root/proc 2>/dev/null; then
+          chroot /mnt/root /usr/sbin/resize2fs \
+            /dev/disk/by-partlabel/userdata > /tmp/resize2fs.log 2>&1
+          echo "OSCARO M5.51 resize2fs rc=$?" | tee /dev/kmsg
+          cat /tmp/resize2fs.log
+        else
+          echo "OSCARO M5.51 bind /dev+/proc failed, grow skipped"
+        fi
+        umount /mnt/root/proc 2>/dev/null
+        umount /mnt/root/dev 2>/dev/null
+        df -h /mnt/root 2>/dev/null
+      else
+        echo "OSCARO M5.51 no resize2fs in rootfs, grow skipped"
+      fi
       # M5.14: zap into Kali rootfs firmware dir for GPU after switch
       mkdir -p /mnt/root/usr/lib/firmware/qcom 2>/dev/null
       cp /lib/firmware/qcom/a615_zap.* /lib/firmware/qcom/a630_sqe.fw \
@@ -642,6 +670,35 @@ done
 EOBL
       chmod 755 /mnt/root/usr/local/sbin/oscaro-bt /mnt/root/usr/local/sbin/oscaro-brightness
       echo "M5.50 userspace: bt/backlight/plasma-preset/gmobile written"
+      # M5.51 grow fallback: systemd oneshot + helper, in case
+      # initramfs grow was skipped/failed. Online resize, no-op
+      # when fs already fills userdata. Never blocks boot.
+      cat > /mnt/root/usr/local/sbin/oscaro-grow <<'EOGROW'
+#!/bin/sh
+# oscaro-grow: grow root fs to full userdata partition (root)
+df -h /
+resize2fs /dev/disk/by-partlabel/userdata
+echo "resize2fs rc=$?"
+df -h /
+exit 0
+EOGROW
+      chmod 755 /mnt/root/usr/local/sbin/oscaro-grow
+      mkdir -p /mnt/root/etc/systemd/system/multi-user.target.wants
+      cat > /mnt/root/etc/systemd/system/oscaro-grow-rootfs.service <<'EOGS'
+[Unit]
+Description=Grow Kali rootfs to full userdata partition
+After=local-fs.target
+Before=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oscaro-grow
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOGS
+      ln -sf /etc/systemd/system/oscaro-grow-rootfs.service \
+        /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-grow-rootfs.service
+      echo "M5.51 userspace: oscaro-grow + grow-rootfs service written"
       # Glycin sandbox off for every session, not just phosh service
       mkdir -p /mnt/root/etc/environment.d
       printf 'GLYCIN_DISABLE_SANDBOX=i-know-the-risks\n' \

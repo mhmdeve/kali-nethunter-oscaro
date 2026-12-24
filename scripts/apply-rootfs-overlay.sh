@@ -204,6 +204,34 @@ done
 EOBL
 chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness"
 echo "M5.50 userspace: bt/backlight/plasma-preset/gmobile written"
+# M5.51 grow userdata fs to full partition (init parity):
+# systemd oneshot + helper; initramfs also grows online pre-systemd.
+cat > "$R/usr/local/sbin/oscaro-grow" <<'EOGROW'
+#!/bin/sh
+# oscaro-grow: grow root fs to full userdata partition (root)
+df -h /
+resize2fs /dev/disk/by-partlabel/userdata
+echo "resize2fs rc=$?"
+df -h /
+exit 0
+EOGROW
+chmod 755 "$R/usr/local/sbin/oscaro-grow"
+mkdir -p "$R/etc/systemd/system/multi-user.target.wants"
+cat > "$R/etc/systemd/system/oscaro-grow-rootfs.service" <<'EOGS'
+[Unit]
+Description=Grow Kali rootfs to full userdata partition
+After=local-fs.target
+Before=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oscaro-grow
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOGS
+ln -sf /etc/systemd/system/oscaro-grow-rootfs.service \
+  "$R/etc/systemd/system/multi-user.target.wants/oscaro-grow-rootfs.service"
+echo "M5.51 userspace: oscaro-grow + grow-rootfs service written"
 # M5.33 logind parity with initramfs/init (M5.15): power key must
 # not suspend (phosh locks, wake unproven); ignore idle too.
 mkdir -p "$R/etc/systemd/logind.conf.d"
