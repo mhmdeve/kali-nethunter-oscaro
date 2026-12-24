@@ -44,7 +44,10 @@
  * enable with module param raw_capture=1 or debugfs raw_capture.
  */
 
+#include <drm/drm_panel.h>
+#include <linux/crc32.h>
 #include <linux/debugfs.h>
+#include <linux/firmware.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/input.h>
@@ -61,6 +64,12 @@
 #define ILI7807S_DEFAULT_X	1080	/* overlay display-coords */
 #define ILI7807S_DEFAULT_Y	2412
 #define ILI7807S_RAW_MAX	256
+/* AB258_DS_ILI001 headfile blob from oscar-21707-tp.dtsi
+ * firmware-data-0 (ilitek@1), extracted locally by
+ * scripts/extract-touch-fw.py -- never committed. */
+#define ILI7807S_FW_NAME	"ilitek/AB258_DS_ILI001.bin"
+#define ILI7807S_FW_SIZE	139520
+#define ILI7807S_FW_CRC32	0x4151335bU
 
 static bool raw_capture = true; /* M5.15: capture by default, IRQ0 hunt */
 module_param(raw_capture, bool, 0644);
@@ -77,6 +86,9 @@ struct ili7807s {
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *irq_gpio;
 	struct dentry *debugfs;
+	struct drm_panel_follower follower;
+	const struct firmware *fw;
+	bool fw_ok;
 	struct mutex lock;		/* raw_buf / counters */
 	u8 raw_buf[ILI7807S_RAW_MAX];
 	unsigned int raw_valid;
@@ -104,6 +116,64 @@ static void ili7807s_reset(struct ili7807s *ts)
 	gpiod_set_value_cansleep(ts->reset_gpio, 0);
 	msleep(50);	/* TODO: unverified boot time */
 }
+
+/*
+ * Load + verify the headfile firmware. Upload protocol is still
+ * unknown (downstream tp driver absent), so this only proves the
+ * blob reaches the driver intact; it does not clock it into the IC.
+ */
+static void ili7807s_load_fw(struct ili7807s *ts)
+{
+	struct device *dev = &ts->spi->dev;
+	u32 crc;
+	int ret;
+
+	if (ts->fw)
+		return;
+	ret = request_firmware(&ts->fw, ILI7807S_FW_NAME, dev);
+	if (ret) {
+		dev_warn(dev, "touch fw %s not available (%d); extract with scripts/extract-touch-fw.py\n",
+			 ILI7807S_FW_NAME, ret);
+		return;
+	}
+	crc = crc32_le(~0U, ts->fw->data, ts->fw->size) ^ ~0U;
+	ts->fw_ok = ts->fw->size == ILI7807S_FW_SIZE && crc == ILI7807S_FW_CRC32;
+	dev_info(dev, "touch fw %s: %zu bytes crc32=%08x %s (upload protocol TBD)\n",
+		 ILI7807S_FW_NAME, ts->fw->size, crc,
+		 ts->fw_ok ? "OK" : "MISMATCH");
+}
+
+/*
+ * Panel follower: downstream has lcd_trigger_load_tp_fw_support
+ * (overlay-common:669) -- touch FW/reset are triggered by LCD
+ * power-on, incell IC shares panel rails. Mirror that: reset +
+ * fw load after panel prepared, assert reset before unprepare.
+ * This also covers power-button wake (panel re-prepare).
+ */
+static int ili7807s_panel_prepared(struct drm_panel_follower *follower)
+{
+	struct ili7807s *ts = container_of(follower, struct ili7807s, follower);
+
+	ili7807s_reset(ts);
+	ili7807s_load_fw(ts);
+	dev_info(&ts->spi->dev, "panel prepared: touch reset, irq gpio22=%d\n",
+		 ts->irq_gpio ? gpiod_get_value_cansleep(ts->irq_gpio) : -1);
+	return 0;
+}
+
+static int ili7807s_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	struct ili7807s *ts = container_of(follower, struct ili7807s, follower);
+
+	if (ts->reset_gpio)
+		gpiod_set_value_cansleep(ts->reset_gpio, 1); /* assert */
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs ili7807s_follower_funcs = {
+	.panel_prepared = ili7807s_panel_prepared,
+	.panel_unpreparing = ili7807s_panel_unpreparing,
+};
 
 /*
  * TODO(protocol): decode a captured report into input_mt events.
@@ -316,6 +386,15 @@ static int ili7807s_probe(struct spi_device *spi)
 		dev_warn(dev, "no IRQ in DT; debugfs trigger_read only\n");
 	}
 
+	ts->follower.funcs = &ili7807s_follower_funcs;
+	ret = devm_drm_panel_add_follower(dev, &ts->follower);
+	if (ret == -EPROBE_DEFER)
+		return ret;
+	if (ret)
+		dev_warn(dev, "panel follower not registered (%d); probe-time reset only\n",
+			 ret);
+	ili7807s_load_fw(ts);
+
 	ts->debugfs = debugfs_create_dir("ili7807s", NULL);
 	debugfs_create_file("raw_report", 0444, ts->debugfs, ts,
 			    &ili7807s_raw_fops);
@@ -343,6 +422,7 @@ static void ili7807s_remove(struct spi_device *spi)
 	struct ili7807s *ts = spi_get_drvdata(spi);
 
 	debugfs_remove_recursive(ts->debugfs);
+	release_firmware(ts->fw);
 	/* input device + irq + gpio are devm-managed */
 }
 

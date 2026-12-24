@@ -39,7 +39,16 @@ protocol-level items are marked unknown, not guessed.
   flags 0 :622, poweron pinctrl output-low :266-278; M5.15 ACTIVE_LOW
   held IC in reset), SPI gpio46 qup02 mux added (was 45/56/57 only,
   overlay :427-468), irq gpio level logged correctly.
-- Still missing/unknown: firmware `AB258_DS_ILI001`, `noflash_support`
+- Firmware extracted+CRC-verified 2026-12-24: ilitek@1
+  firmware-data-0 = 139520 bytes, crc32 `4151335b`, sha256
+  `1c0f9a4c...d6a4b`; synaptics@0 (td4377 alt) = 153759 bytes,
+  crc32 `3d38a026`. `scripts/extract-touch-fw.py <tp.dtsi>`
+  extracts to `src/firmware-cache/` (never commit blobs); build
+  copies ilitek blob into initramfs `lib/firmware/ilitek/`.
+  Driver loads+CRC-checks it and registers a drm_panel_follower
+  (panel_prepared: reset+fw load, unpreparing: assert reset) per
+  `lcd_trigger_load_tp_fw_support`. Upload protocol still unknown.
+- Still missing/unknown: firmware upload protocol, `noflash_support`
   + `fw_update_in_probe_with_headfile` + `lcd_trigger_load_tp_fw_support`
   (:640,663,669-670) — IC likely needs FW upload (blob in
   oscar-21707-tp.dtsi, do not commit) before it reports/IRQ. SPI mode,

@@ -416,6 +416,8 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_spi_active>;
 		wakeup-source;
+		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
+		firmware-name = "ilitek/AB258_DS_ILI001.bin";
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2412>;
 	};
@@ -1009,7 +1011,7 @@
 				};
 			};
 
-			panel@0 {
+			panel: panel@0 {
 				compatible = "dsjm,ili7807s",
 					     "ilitek,ili7807s";
 				reg = <0>;

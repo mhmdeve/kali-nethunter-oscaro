@@ -181,6 +181,16 @@ done
 fetch_fw "$REGDB/regulatory.db" regulatory.db
 fetch_fw "$REGDB/regulatory.db.p7s" regulatory.db.p7s
 ls -l "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/qcom/a630_sqe.fw"
+# Touch headfile fw (proprietary, extracted locally, never in git):
+# python3 scripts/extract-touch-fw.py <oscar-21707-tp.dtsi>
+if [ -f "$FWCACHE/ilitek/AB258_DS_ILI001.bin" ]; then
+  mkdir -p "$ROOT/lib/firmware/ilitek"
+  copy_if_changed "$FWCACHE/ilitek/AB258_DS_ILI001.bin" \
+    "$ROOT/lib/firmware/ilitek/AB258_DS_ILI001.bin"
+  echo "touch fw: AB258_DS_ILI001.bin in initramfs"
+else
+  echo "WARN touch fw missing: run scripts/extract-touch-fw.py (see docs/HARDWARE-MAP.md)"
+fi
 # Modem daemons rmtfs+tqftpserv (linux-msm) + oscaro-lp-vendor: build
 # static arm64 from source, cached in src/. Previously only copied from
 # PATH with a warn -> native build had none, modem never started in
