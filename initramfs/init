@@ -600,8 +600,23 @@ EOW
         /mnt/root/etc/systemd/system/multi-user.target.wants
       ln -sf /lib/systemd/system/bluetooth.service \
         /mnt/root/etc/systemd/system/multi-user.target.wants/bluetooth.service 2>/dev/null
+      # M5.58 upower: powerdevil waits on UPower; dropped by
+      # --no-install-recommends, service timed out (Type=dbus).
+      ln -sf /lib/systemd/system/upower.service \
+        /mnt/root/etc/systemd/system/multi-user.target.wants/upower.service 2>/dev/null
       mkdir -p /mnt/root/home/kali/.config/systemd/user/default.target.wants
       ln -sf /usr/lib/systemd/user/plasma-powerdevil.service /mnt/root/home/kali/.config/systemd/user/default.target.wants/plasma-powerdevil.service 2>/dev/null
+      # M5.58 powerdevil start timeout: upstream unit Type=dbus
+      # BusName=org.kde.Solid.PowerManagement TimeoutSec=5s;
+      # Hamza journal: "start operation timed out" + restart x3.
+      mkdir -p /mnt/root/home/kali/.config/systemd/user/plasma-powerdevil.service.d
+      cat > /mnt/root/home/kali/.config/systemd/user/plasma-powerdevil.service.d/oscaro.conf <<'EOPDD'
+[Service]
+TimeoutStartSec=60
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=2
+EOPDD
       printf 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%%k/brightness"\n' \
         > /mnt/root/etc/udev/rules.d/99-oscaro-backlight.rules
       for g in video bluetooth input render; do
@@ -692,6 +707,9 @@ done
 echo "== slider chain =="
 id kali; ls -ld /run/user/1000/bus 2>&1
 pgrep -a powerdevil || echo "powerdevil NOT running (slider dead)"
+dpkg -l upower 2>/dev/null | grep '^ii' || echo "MISSING upower (powerdevil timeout): oscaro-fix-bt-brightness"
+systemctl status upower.service --no-pager 2>&1 | head -3
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user status plasma-powerdevil.service --no-pager 2>&1 | head -8
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user status org.kde.Solid.PowerManagement 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
 for b in /sys/class/backlight/*; do [ -e "$b/brightness" ] && runuser -u kali -- test -w "$b/brightness" && echo "kali can write $b/brightness OK" || echo "kali CANNOT write $b/brightness"; done
@@ -711,19 +729,52 @@ mkdir -p /etc/apt/apt.conf.d
 printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > /etc/apt/sources.list
 printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99oscaro
 apt-get update || echo "WARN apt update failed (clock/index), trying install anyway"
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bluez powerdevil rfkill maliit-keyboard || echo "WARN first install failed, retrying after dpkg configure"
-dpkg --configure -a 2>/dev/null
-DEBIAN_FRONTEND=noninteractive apt-get install -y -f --no-install-recommends bluez powerdevil rfkill maliit-keyboard
+# M5.58: ONE apt line with maliit-keyboard aborted the whole
+# install on Hamza device (apt Hit kali.download, then
+# "Unable to locate package maliit-keyboard"): Plasma 6.7 /
+# Kali rolling arm64 replaced maliit with plasma-keyboard
+# 6.7.4-3, so bluez/rfkill never installed. Install essential
+# packages INDIVIDUALLY, fail loud only on those; keyboard is
+# optional, first candidate that exists wins, never fatal.
+# upower essential too: powerdevil (Type=dbus, BusName
+# org.kde.Solid.PowerManagement) timed out starting without
+# it (--no-install-recommends dropped the Recommends).
+export DEBIAN_FRONTEND=noninteractive
+for pkg in bluez powerdevil rfkill upower; do
+  echo "== install $pkg =="
+  apt-get install -y --no-install-recommends "$pkg" || {
+    echo "WARN $pkg install failed, dpkg configure + retry"
+    dpkg --configure -a 2>/dev/null
+    apt-get install -y -f --no-install-recommends "$pkg" || echo "WARN $pkg still failed"
+  }
+done
+kb=""
+for pkg in plasma-keyboard maliit-keyboard; do
+  cand=$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/{print $2}')
+  if [ -n "$cand" ] && [ "$cand" != "(none)" ]; then
+    echo "== install keyboard $pkg ($cand, optional) =="
+    apt-get install -y --no-install-recommends "$pkg" && kb="$pkg" && break
+    echo "WARN keyboard $pkg failed, trying next"
+  else
+    echo "keyboard $pkg: no candidate, skipping"
+  fi
+done
+[ -n "$kb" ] && echo "keyboard OK: $kb" || echo "WARN no on-screen keyboard installed (optional, BT/slider unaffected)"
 fail=""
-for pkg in bluez powerdevil rfkill maliit-keyboard; do
+for pkg in bluez powerdevil rfkill upower; do
   dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' || fail="$fail $pkg"
 done
-[ -n "$fail" ] && { echo "ERROR still missing:$fail - check date/WiFi, rerun" >&2; exit 1; }
+[ -n "$fail" ] && { echo "ERROR essential still missing:$fail - check date/WiFi, rerun" >&2; exit 1; }
 systemctl enable --now bluetooth.service || { echo "ERROR bluetooth.service failed"; systemctl status bluetooth.service --no-pager; exit 1; }
+systemctl enable --now upower.service || echo "WARN upower.service start failed (powerdevil may time out)"
 rfkill unblock bluetooth || true
-# Slider backend: powerdevil user service for kali
+# Slider backend: powerdevil user service for kali. M5.58
+# drop-in (written every boot) gives Type=dbus start 60s:
+# upstream TimeoutSec=5s timed out on this device.
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user daemon-reload 2>/dev/null
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user restart plasma-powerdevil.service 2>/dev/null || echo "WARN powerdevil user service restart failed (starts with Plasma)"
-echo "OK bluez+powerdevil installed. Now: oscaro-bt --scan"
+sleep 2; pgrep -a powerdevil || echo "WARN powerdevil not running yet: journalctl --user -u plasma-powerdevil -n 30"
+echo "OK bluez+powerdevil+upower installed. Now: oscaro-bt --scan"
 echo "restart Plasma for slider: oscaro-session plasma"
 EOFIX
 chmod 755 "/mnt/root/usr/local/sbin/oscaro-bt" "/mnt/root/usr/local/sbin/oscaro-brightness" "/mnt/root/usr/local/sbin/oscaro-fix-bt-brightness"
@@ -922,7 +973,7 @@ EOS
 #    capture rc, log it, fall back to phosh, never black.
 # 3. Backlight left 0 by powerdevil blank/dim = black but
 #    running. Restore 80% if 0 at session start.
-# 4. Missing maliit/powerdevil only warned in log (keyboard/
+# 4. Missing keyboard/powerdevil only warned in log (keyboard/
 #    power), missing core (kwin/plasmashell) = phosh fallback.
 exec >>/var/log/oscaro-plasma.log 2>&1
 echo "=== plasma start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1; id
@@ -953,8 +1004,8 @@ for c in kwin_wayland plasmashell; do
   command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
 done
 command -v startplasmamobile >/dev/null 2>&1 || command -v startplasma-wayland >/dev/null 2>&1 || missing="$missing startplasmamobile"
-for c in maliit-keyboard powerdevil; do
-  command -v "$c" >/dev/null 2>&1 || echo "WARN $c missing: apt install -y maliit-keyboard powerdevil bluez rfkill"
+for c in plasma-keyboard powerdevil; do
+  command -v "$c" >/dev/null 2>&1 || echo "WARN $c missing: oscaro-fix-bt-brightness"
 done
 if [ -n "$missing" ]; then
   echo "ERROR Plasma core missing:$missing - run install-kde-plasma.sh, falling back to phosh"

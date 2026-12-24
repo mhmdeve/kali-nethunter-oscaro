@@ -18,7 +18,9 @@ files are overwritten next boot).
   mesa-vulkan-drivers, libdrm2), e2fsprogs, util-linux.
 - KDE Plasma Mobile (installed on device): plasma-mobile,
   plasma-workspace, kwin-wayland, plasma-nm, plasma-pa,
-  xwayland, maliit-keyboard, powerdevil, bluez, rfkill,
+  xwayland, plasma-keyboard (optional; maliit-keyboard has
+  no Kali arm64 candidate since Plasma 6.7, M5.58),
+  powerdevil, bluez, rfkill, upower,
   qml6-module-org-kde-kirigami.
 
 ## Filesystem / userdata

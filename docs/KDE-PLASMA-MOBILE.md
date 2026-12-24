@@ -25,8 +25,11 @@ bash install-kde-plasma.sh
 ```
 
 It installs `plasma-mobile plasma-workspace kwin-wayland
-plasma-nm plasma-pa xwayland maliit-keyboard powerdevil
-bluez rfkill qml6-module-org-kde-kirigami` from Kali
+plasma-nm plasma-pa xwayland powerdevil bluez rfkill
+upower qml6-module-org-kde-kirigami, then optional
+plasma-keyboard (M5.58: maliit-keyboard has no candidate
+in Kali rolling arm64, Plasma 6.7 replaced it; naming it
+in one apt line aborted the whole install)` from Kali
 (powerdevil/bluez named explicitly: only Recommends, and
 `--no-install-recommends` dropped them, killing brightness
 slider, power button and BT — M5.50) (kali.download
@@ -74,7 +77,7 @@ to 80% at start.
 ## 4. First Plasma boot checklist
 
 1. Lockscreen/home appears, touch + slide works.
-2. On-screen keyboard (maliit) appears in a text field.
+2. On-screen keyboard (plasma-keyboard) appears in a text field.
 3. Wi-Fi via Plasma NM applet; `ip link` shows `wlan0`.
 4. Power lock -> wake; volume keys.
 5. Scroll app list: flicker boxes gone with GPU?
@@ -96,5 +99,5 @@ to 80% at start.
 - No Wi-Fi in either session: see README-TEST-M5.35 WiFi
   capture (ath10k/modem/pd-mapper), not a Plasma fault.
 
-Unproven until device test: Plasma Mobile boot, maliit
-keyboard, power wake under KWin, Plasma NM Wi-Fi.
+Unproven until device test: Plasma Mobile boot,
+plasma-keyboard, power wake under KWin, Plasma NM Wi-Fi.

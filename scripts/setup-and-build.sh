@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.57"
+VER="${KVER}-oscaro-m5.58"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -551,15 +551,15 @@ grep -q "oscaro-grow-rootfs.service" "$REPO/scripts/apply-rootfs-overlay.sh" || 
 echo "M5.51 userdata grow OK"
 # M5.53 Plasma black screen: KWin must pin DPU card1 (card0 is
 # Adreno GPU-only, no connector -> black panel), session must
-# fall back to phosh on exit, installer must name maliit.
+# fall back to phosh on exit, installer must name daemons.
 for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "KWIN_DRM_DEVICES=/dev/dri/card1" "$f" || {
     echo "ERROR M5.53 KWIN_DRM_DEVICES missing in $f" >&2; exit 1; }
   grep -q "plasma exited rc=" "$f" || {
     echo "ERROR M5.53 plasma phosh fallback missing in $f" >&2; exit 1; }
 done
-grep -q "maliit-keyboard powerdevil bluez rfkill" "$REPO/scripts/install-kde-plasma.sh" || {
-  echo "ERROR M5.53 install script missing maliit/powerdevil/bluez" >&2; exit 1; }
+grep -q "powerdevil bluez rfkill upower" "$REPO/scripts/install-kde-plasma.sh" || {
+  echo "ERROR M5.58 install script missing powerdevil/bluez/upower" >&2; exit 1; }
 echo "M5.53 plasma KWIN card1+fallback OK"
 # M5.54 phone WiFi -> USB -> PC: NAT helper init+overlay, PC script.
 for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
@@ -607,6 +607,23 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "WARN apt update failed" "$f" || { echo "ERROR M5.57 apt no-abort missing in $f" >&2; exit 1; }
 done
 echo "M5.57 slider powerdevil-bus + bluez install OK"
+# M5.58: maliit-keyboard no candidate in Kali rolling arm64
+# (plasma-keyboard 6.7.4-3 replaced it); one apt line naming
+# it aborted everything, bluez/rfkill missing. Essential
+# packages individual, keyboard optional; upower + powerdevil
+# TimeoutStartSec=60 drop-in (Type=dbus start timed out).
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "M5.58: ONE apt line with maliit-keyboard" "$f" || { echo "ERROR M5.58 individual install missing in $f" >&2; exit 1; }
+  grep -q "for pkg in bluez powerdevil rfkill upower" "$f" || { echo "ERROR M5.58 essential list missing in $f" >&2; exit 1; }
+  grep -q "plasma-keyboard maliit-keyboard" "$f" || { echo "ERROR M5.58 keyboard fallback missing in $f" >&2; exit 1; }
+  grep -q "TimeoutStartSec=60" "$f" || { echo "ERROR M5.58 powerdevil timeout drop-in missing in $f" >&2; exit 1; }
+  grep -q "upower.service" "$f" || { echo "ERROR M5.58 upower enable missing in $f" >&2; exit 1; }
+  if grep -q "apt-get install -y --no-install-recommends bluez powerdevil rfkill maliit-keyboard" "$f"; then
+    echo "ERROR M5.58 old all-in-one maliit apt line still in $f" >&2; exit 1; fi
+done
+grep -q "plasma-keyboard maliit-keyboard" "$REPO/scripts/install-kde-plasma.sh" || {
+  echo "ERROR M5.58 installer keyboard fallback missing" >&2; exit 1; }
+echo "M5.58 essential-individual + plasma-keyboard + upower/powerdevil-timeout OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -822,7 +839,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
