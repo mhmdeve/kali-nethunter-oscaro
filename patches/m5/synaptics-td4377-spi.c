@@ -97,6 +97,7 @@ struct td4377 {
 	struct work_struct upload_work;
 	bool running;
 	bool uploading;
+	bool irq_enabled;
 	unsigned int uploads, irqs, reports, errors;
 	unsigned int read_len;	/* predictive read sizing, downstream exact */
 	u16 max_write;
@@ -184,7 +185,12 @@ static int td_wait_irq(struct td4377 *ts, unsigned int timeout_ms)
 {
 	unsigned int waited = 0;
 
-	while (gpiod_get_value_cansleep(ts->irq_gpio)) {
+	/* irq-gpios GPIO_ACTIVE_LOW: logical 1 = ATTN asserted
+	 * (physical low, downstream irq_flags_cover 0x2008 =
+	 * IRQF_TRIGGER_LOW). M5.22/23 waited while asserted and
+	 * returned instantly when deasserted, reading 0x00 before
+	 * the IC booted. Wait while NOT asserted. */
+	while (!gpiod_get_value_cansleep(ts->irq_gpio)) {
 		if (waited >= timeout_ms)
 			return -ETIMEDOUT;
 		usleep_range(1000, 2000);
@@ -423,6 +429,10 @@ static int td_upload(struct td4377 *ts)
 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 	msleep(20);
 	gpiod_set_value_cansleep(ts->reset_gpio, 0);
+	/* Downstream syna_hw_reset exact: gpio false, 20ms,
+	 * gpio true, msleep(200) before any SPI. Ours read
+	 * identify immediately -> marker 00 00 00 00. */
+	msleep(200);
 	ret = td_wait_irq(ts, 1000);
 	if (ret) {
 		dev_err(&ts->spi->dev, "no ATTN after reset (irq_raw=%d) -- not TD4377 or power/reset/CS wrong\n",
@@ -526,7 +536,18 @@ static void td_upload_work(struct work_struct *work)
 	}
 	ts->uploading = true;
 	ts->running = false;
+	/* Downstream: IRQ disabled until HDL done, enabled
+	 * after (syna_tcm_hdl_finished enable_irq). Level-low
+	 * ATTN + no-op handler = 2.7M IRQ storm in M5.23. */
+	if (ts->irq_enabled) {
+		disable_irq_nosync(ts->spi->irq);
+		ts->irq_enabled = false;
+	}
 	ret = td_upload(ts);
+	if (!ret && !ts->irq_enabled) {
+		enable_irq(ts->spi->irq);
+		ts->irq_enabled = true;
+	}
 	ts->uploading = false;
 	mutex_unlock(&ts->lock);
 	dev_info(&ts->spi->dev, "touch FW upload %s (%d) running=%d\n",
@@ -546,7 +567,7 @@ static irqreturn_t td_irq(int irq, void *data)
 	if (!resp)
 		return IRQ_HANDLED;
 	mutex_lock(&ts->lock);
-	while (!gpiod_get_value_cansleep(ts->irq_gpio)) {
+	while (gpiod_get_value_cansleep(ts->irq_gpio)) {
 		ret = td_read_msg(ts, &code, resp, 512);
 		if (ret < 0) {
 			ts->errors++;
@@ -582,6 +603,10 @@ static int td_panel_unpreparing(struct drm_panel_follower *follower)
 	struct td4377 *ts = container_of(follower, struct td4377, follower);
 
 	ts->running = false;
+	if (ts->irq_enabled) {
+		disable_irq_nosync(ts->spi->irq);
+		ts->irq_enabled = false;
+	}
 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 	if (ts->vcc_1v8)
 		regulator_disable(ts->vcc_1v8);
@@ -599,9 +624,10 @@ static int td_status_show(struct seq_file *s, void *unused)
 
 	seq_printf(s, "running=%d uploads=%u irq=%u reports=%u errors=%u\n",
 		   ts->running, ts->uploads, ts->irqs, ts->reports, ts->errors);
-	seq_printf(s, "mode=%02x part=%s fw_status=%04x irq_raw=%d reset_logical=%d\n",
+	seq_printf(s, "mode=%02x part=%s fw_status=%04x irq_asserted=%d irq_physical=%d reset_logical=%d\n",
 		   ts->mode, ts->part, ts->fw_status,
 		   gpiod_get_value_cansleep(ts->irq_gpio),
+		   gpiod_get_raw_value_cansleep(ts->irq_gpio),
 		   gpiod_get_value_cansleep(ts->reset_gpio));
 	seq_printf(s, "last_msg: %*ph\n", (int)ts->last_len, ts->last_msg);
 	return 0;
@@ -670,13 +696,18 @@ static int td_probe(struct spi_device *spi)
 	if (ret)
 		return dev_err_probe(dev, ret, "irq\n");
 	enable_irq_wake(spi->irq);
+	disable_irq_nosync(spi->irq); /* until HDL done, downstream exact */
+	ts->irq_enabled = false;
 
 	ts->follower.funcs = &td_follower_funcs;
 	ret = devm_drm_panel_add_follower(dev, &ts->follower);
-	if (ret)
+	if (ret) {
 		dev_warn(dev, "panel follower %d, uploading now\n", ret);
-	else
 		schedule_work(&ts->upload_work);
+	}
+	/* else panel_prepared schedules upload once rails are on;
+	 * M5.23 also scheduled at probe -> two uploads, first
+	 * before panel power. */
 
 	ts->debugfs = debugfs_create_dir("td4377", NULL);
 	debugfs_create_file("status", 0444, ts->debugfs, ts, &td_status_fops);
