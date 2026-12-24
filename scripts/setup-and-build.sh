@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.46"
+VER="${KVER}-oscaro-m5.47"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -479,11 +479,15 @@ sed -i "s/status = \"\(okay\|disabled\)\"; \/\* M5.46 GPU on/status = \"$GPU_DT\
 grep -q "status = \"$GPU_DT\"; /\* M5.46 GPU on" "$KDTS" || { echo "ERROR M5.46 gpu DT gate" >&2; exit 1; }
 grep -q "status = \"$GPU_DT\"; /\* M5.46 with gpu" "$KDTS" || { echo "ERROR M5.46 gmu DT gate" >&2; exit 1; }
 echo "M5.46 GPU DT status=$GPU_DT (default on, OSCARO_GPU=0 to disable)"
+# M5.47: adreno_smmu must carry qcom,adreno-smmu or per-process
+# page tables break (msm_iommu "No per-process page tables").
+grep -q '"qcom,adreno-smmu"' "$KDTS" || { echo "ERROR M5.47 adreno-smmu compatible missing in DTS" >&2; exit 1; }
+echo "M5.47 adreno-smmu compatible OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.46.config)"
+log "Configuring kernel (oscaro-m5.47.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -694,7 +698,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.46.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.47.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

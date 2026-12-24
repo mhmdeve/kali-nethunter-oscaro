@@ -704,6 +704,25 @@
 
 };
 
+/* M5.47 IOMMU root cause (M5.46 zap loaded, phoc opened GPU,
+ * "No per-process page tables" msm_iommu.c:524, reboot/no GUI):
+ * upstream sm6375.dtsi adreno_smmu compatible is only
+ * "qcom,sm6375-smmu-v2", "qcom,smmu-v2" -- missing
+ * "qcom,adreno-smmu" that every other SoC carries (sm6350:
+ * "qcom,sm6350-smmu-v2", "qcom,adreno-smmu", "qcom,smmu-v2";
+ * sm6115 same GPU addrs/wrapper likewise). Without it
+ * qcom_smmu_create() picks the generic impl, never
+ * qcom_adreno_smmu_init_context(), so TTBR1 split-pagetable
+ * priv callbacks are never installed and per-process VM
+ * creation fails -ENODEV. Downstream msm-arm-smmu-holi.dtsi
+ * kgsl_smmu@5940000 confirms reg/irqs/clock/gdsc exact as
+ * upstream; only the compatible was missing. */
+&adreno_smmu {
+	compatible = "qcom,sm6375-smmu-v2", "qcom,adreno-smmu",
+		     "qcom,smmu-v2";
+};
+
+
 /* ================= M3 (2026-12-23, M2.1 UFS+screen proven) =================
  * Wi-Fi WCN3990: upstream sm6375 wifi@c800000 (ath10k_snoc) supplies
  * exact from downstream blair.dtsi icnss + pdx225 (same wiring):
