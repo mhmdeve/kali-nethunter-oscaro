@@ -20,8 +20,8 @@ export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland X
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
 if [ ! -f /etc/oscaro-gpu-ok ]; then
-  echo "OSCARO M5.36 GPU absent, llvmpipe fallback"
-  export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+  echo "OSCARO M5.39 GPU absent, pixman fallback (gles2 opened GPU, fault storm)"
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 fi
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"

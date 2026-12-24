@@ -49,19 +49,30 @@ oscaro_extract_zap() {
   done
   sup=/dev/disk/by-partlabel/super
   [ -e "$sup" ] || { echo "OSCARO M5.36 zap: no super partition" | tee /dev/kmsg; return 1; }
-  set -- $(/usr/sbin/oscaro-lp-vendor "$sup" 2>/tmp/lp-vendor.log)
-  cat /tmp/lp-vendor.log
-  [ -n "$1" ] && [ -n "$2" ] || { echo "OSCARO M5.36 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
-  echo "OSCARO M5.36 zap: vendor extent offset=$1 size=$2" | tee /dev/kmsg
+  /usr/sbin/oscaro-lp-vendor "$sup" > /tmp/lp-vendor.extents 2>/tmp/lp-vendor.log
+  cat /tmp/lp-vendor.log; cat /tmp/lp-vendor.extents
+  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.39 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
+  echo "OSCARO M5.39 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
+  VDEV="$sup"; VOFF=0; VSIZE=""
+  if [ "$(wc -l < /tmp/lp-vendor.extents)" -gt 1 ]; then
+    # multi-extent vendor: concatenate extents to tmpfs image, loop that
+    : > /tmp/vendor.img
+    while read -r OFF SZ; do
+      dd if="$sup" of=/tmp/vendor.img bs=1048576 iflag=skip_bytes,count_bytes skip="$OFF" count="$SZ" oflag=append conv=notrunc 2>/dev/null || return 1
+    done < /tmp/lp-vendor.extents
+    VDEV=/tmp/vendor.img
+  else
+    read -r VOFF VSIZE < /tmp/lp-vendor.extents
+  fi
   LOOP=$(losetup -f 2>/dev/null)
-  [ -n "$LOOP" ] && losetup -o "$1" --sizelimit "$2" "$LOOP" "$sup" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
+  [ -n "$LOOP" ] && losetup -o "$VOFF" ${VSIZE:+--sizelimit "$VSIZE"} "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
   if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
     cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1
     umount /mnt/vendor
   else
     cat /tmp/vendor-mount.log
   fi
-  losetup -d "$LOOP" 2>/dev/null
+  losetup -d "$LOOP" 2>/dev/null; rm -f /tmp/vendor.img
   ls -lh /lib/firmware/qcom/a615_zap.* 2>&1 | tee /dev/kmsg
   [ -f /lib/firmware/qcom/a615_zap.mdt ]
 }
@@ -195,30 +206,7 @@ cat $LOG
 # metadata helper, loop-mount erofs ro, copy zap. Adreno zap init
 # retries until loaded (a6xx_zap_shader_init static loaded flag), so
 # init-time copy is in time for first GPU use. Read-only throughout.
-if [ ! -f /lib/firmware/qcom/a615_zap.mdt ]; then
-  for sup in /dev/disk/by-partlabel/super; do
-    [ -e "$sup" ] || continue
-    set -- $(/usr/sbin/oscaro-lp-vendor "$sup" 2>/tmp/lp-vendor.log)
-    cat /tmp/lp-vendor.log
-    if [ -n "$1" ] && [ -n "$2" ]; then
-      echo "OSCARO M5.14 vendor extent offset=$1 size=$2"
-      mkdir -p /mnt/vendor
-      LOOP=$(losetup -f 2>/dev/null)
-      if [ -n "$LOOP" ] && losetup -o "$1" --sizelimit "$2" "$LOOP" "$sup" 2>/tmp/losetup.log; then
-        if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
-          cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1
-          ls -lh /lib/firmware/qcom/a615_zap.* 2>&1
-          umount /mnt/vendor
-        else
-          cat /tmp/vendor-mount.log
-        fi
-        losetup -d "$LOOP" 2>/dev/null
-      else
-        cat /tmp/losetup.log 2>/dev/null; echo "OSCARO M5.14 losetup failed LOOP=$LOOP"
-      fi
-    fi
-  done
-fi
+[ -f /lib/firmware/qcom/a615_zap.mdt ] || oscaro_extract_zap
 ls -lh /lib/firmware/qcom/a615_zap.mdt /lib/firmware/qcom/a630_sqe.fw 2>&1
 # M5.36: if DRM probed before zap landed, gpu=NULL for the whole
 # boot (adreno_load_gpu once at bind) and phoc gles2 sticks.
@@ -530,8 +518,8 @@ mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
 # M5.36: zap/GPU absent -> llvmpipe fallback, never stick phosh.
 if [ ! -f /etc/oscaro-gpu-ok ]; then
-  echo "OSCARO M5.36 GPU absent, llvmpipe fallback"
-  export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+  echo "OSCARO M5.39 GPU absent, pixman fallback (gles2 opened GPU, fault storm)"
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
 fi
 # glycin bwrap svg loader exit1 crashes phosh. GDK_PIXBUF_DISABLE_GLYCIN
 # does not exist (M5.14 mistake); libglycin 4.0.5 honours this exact var.
