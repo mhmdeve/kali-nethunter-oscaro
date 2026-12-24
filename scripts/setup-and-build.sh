@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.53"
+VER="${KVER}-oscaro-m5.54"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -561,6 +561,18 @@ done
 grep -q "maliit-keyboard powerdevil bluez rfkill" "$REPO/scripts/install-kde-plasma.sh" || {
   echo "ERROR M5.53 install script missing maliit/powerdevil/bluez" >&2; exit 1; }
 echo "M5.53 plasma KWIN card1+fallback OK"
+# M5.54 phone WiFi -> USB -> PC: NAT helper init+overlay, PC script.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "oscaro-usb-internet" "$f" || {
+    echo "ERROR M5.54 oscaro-usb-internet missing in $f" >&2; exit 1; }
+  grep -q "masquerade" "$f" || {
+    echo "ERROR M5.54 NAT masquerade missing in $f" >&2; exit 1; }
+done
+[ -f "$REPO/scripts/pc-usb-internet.sh" ] || {
+  echo "ERROR M5.54 scripts/pc-usb-internet.sh missing" >&2; exit 1; }
+bash -n "$REPO/scripts/pc-usb-internet.sh" || {
+  echo "ERROR M5.54 pc-usb-internet.sh syntax" >&2; exit 1; }
+echo "M5.54 usb-internet phone->PC NAT OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -776,7 +788,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

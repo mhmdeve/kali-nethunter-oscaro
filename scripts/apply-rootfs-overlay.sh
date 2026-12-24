@@ -255,6 +255,75 @@ for b in /sys/class/backlight/*; do
 done
 EOBL
 chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness"
+# M5.54 share phone WiFi -> PC over USB gadget (init parity).
+mkdir -p "$R/usr/local/bin"
+cat > "$R/usr/local/sbin/oscaro-usb-internet" <<'EOUSB'
+#!/bin/sh
+# oscaro-usb-internet [--off]  (root, on phone)
+# Share phone WiFi internet to PC over USB gadget ethernet:
+# phone usb0=172.16.42.1, PC=172.16.42.2, NAT usb0 -> wlan0.
+# PC side: sudo bash scripts/pc-usb-internet.sh
+PHONE=172.16.42.1; PC=172.16.42.2; NET=172.16.42.0/24
+if [ "$1" = "--off" ]; then
+  iptables -t nat -D POSTROUTING -s $NET -o wlan0 -j MASQUERADE 2>/dev/null
+  iptables -D FORWARD -i usb0 -o wlan0 -j ACCEPT 2>/dev/null
+  iptables -D FORWARD -i wlan0 -o usb0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
+  nft delete table inet oscaro_usb 2>/dev/null
+  [ -f /run/oscaro-usb-dhcp.pid ] && kill $(cat /run/oscaro-usb-dhcp.pid) 2>/dev/null
+  rm -f /run/oscaro-usb-dhcp.pid
+  echo 0 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
+  echo "usb internet OFF (forwarding+NAT+DHCP removed)"
+  exit 0
+fi
+[ -e /sys/class/net/usb0 ] || { echo "ERROR no usb0 gadget iface"; exit 1; }
+[ -e /sys/class/net/wlan0 ] || { echo "ERROR no wlan0 - connect WiFi first: oscaro-wifi scan"; exit 1; }
+ip addr add $PHONE/24 dev usb0 2>/dev/null
+ip link set usb0 up
+echo 1 > /proc/sys/net/ipv4/ip_forward || { echo "ERROR cannot enable ip_forward"; exit 1; }
+# NAT + forwarding, idempotent: nft preferred, iptables fallback
+if command -v nft >/dev/null 2>&1; then
+  nft delete table inet oscaro_usb 2>/dev/null
+  nft add table inet oscaro_usb
+  nft add chain inet oscaro_usb postrouting '{ type nat hook postrouting priority 100; }'
+  nft add rule inet oscaro_usb postrouting ip saddr $NET oifname wlan0 masquerade
+  nft add chain inet oscaro_usb forward '{ type filter hook forward priority 0; }'
+  nft add rule inet oscaro_usb forward iifname usb0 oifname wlan0 accept
+  nft add rule inet oscaro_usb forward iifname wlan0 oifname usb0 ct state related,established accept
+  echo "NAT: nft oscaro_usb usb0->wlan0"
+elif command -v iptables >/dev/null 2>&1; then
+  iptables -t nat -C POSTROUTING -s $NET -o wlan0 -j MASQUERADE 2>/dev/null || \
+    iptables -t nat -A POSTROUTING -s $NET -o wlan0 -j MASQUERADE
+  iptables -C FORWARD -i usb0 -o wlan0 -j ACCEPT 2>/dev/null || \
+    iptables -A FORWARD -i usb0 -o wlan0 -j ACCEPT
+  iptables -C FORWARD -i wlan0 -o usb0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+    iptables -A FORWARD -i wlan0 -o usb0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  echo "NAT: iptables usb0->wlan0"
+else
+  echo "ERROR no nft/iptables: apt install -y nftables"; exit 1
+fi
+# DHCP for PC (initramfs udhcpd dies at switch_root)
+[ -f /run/oscaro-usb-dhcp.pid ] && kill $(cat /run/oscaro-usb-dhcp.pid) 2>/dev/null
+if command -v dnsmasq >/dev/null 2>&1; then
+  dnsmasq --interface=usb0 --bind-interfaces --except-interface=lo \
+    --dhcp-range=$PC,172.16.42.10,255.255.255.0,12h \
+    --dhcp-option=3,$PHONE --dhcp-option=6,1.1.1.1,8.8.8.8 \
+    --pid-file=/run/oscaro-usb-dhcp.pid --no-resolv --no-hosts
+  echo "DHCP: dnsmasq $PC-172.16.42.10 gw=$PHONE dns=1.1.1.1"
+elif command -v udhcpd >/dev/null 2>&1; then
+  printf 'start %s\nend 172.16.42.10\ninterface usb0\noption subnet 255.255.255.0\noption router %s\noption dns 1.1.1.1 8.8.8.8\n' $PC $PHONE > /run/oscaro-udhcpd.conf
+  mkdir -p /var/lib/misc; touch /var/lib/misc/udhcpd.leases
+  udhcpd /run/oscaro-udhcpd.conf && echo "DHCP: udhcpd $PC-172.16.42.10 gw=$PHONE dns=1.1.1.1"
+else
+  echo "WARN no dnsmasq/udhcpd - PC must use static $PC/24 (pc-usb-internet.sh does)"
+fi
+ip addr show usb0 | grep inet
+ip route | grep -E "default|172.16.42"
+ping -c1 -W3 $PC >/dev/null 2>&1 && echo "PC reachable $PC" || echo "PC not yet $PC - run on PC: sudo bash scripts/pc-usb-internet.sh"
+ping -c1 -W3 1.1.1.1 >/dev/null 2>&1 && echo "phone internet OK" || echo "WARN phone itself has no internet - check WiFi"
+echo "usb internet ON: PC gw=$PHONE dns=1.1.1.1  (off: oscaro-usb-internet --off)"
+EOUSB
+chmod 755 "$R/usr/local/sbin/oscaro-usb-internet"
+ln -sf /usr/local/sbin/oscaro-usb-internet "$R/usr/local/bin/oscaro-usb-internet"
 echo "M5.50 userspace: bt/backlight/plasma-preset/gmobile written"
 # M5.51 grow userdata fs to full partition (init parity):
 # systemd oneshot + helper; initramfs also grows online pre-systemd.
