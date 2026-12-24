@@ -527,8 +527,12 @@ static int ili7807s_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(pinfo->ibb))
 		return dev_err_probe(dev, PTR_ERR(pinfo->ibb),
 				     "failed to get ibb supply\n");
-	if (pinfo->vddio)
+	if (pinfo->vddio) {
+		/* labibb entry: 1.8V exact, 62mA load (L13A init
+		 * voltage downstream is 1.65V, panel entry raises) */
+		regulator_set_voltage(pinfo->vddio, 1800000, 1800000);
 		regulator_set_load(pinfo->vddio, 62000);
+	}
 
 	pinfo->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(pinfo->reset_gpio))

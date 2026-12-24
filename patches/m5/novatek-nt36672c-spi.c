@@ -48,6 +48,7 @@
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/regulator/consumer.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
@@ -113,6 +114,7 @@ struct nt36672c {
 	struct spi_device *spi;
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;
+	struct regulator *vcc_1v8;	/* panel vddio L13A, shared */
 	struct gpio_desc *irq_gpio;
 	struct drm_panel_follower follower;
 	struct dentry *debugfs;
@@ -752,6 +754,15 @@ static int nvt_panel_prepared(struct drm_panel_follower *follower)
 
 	mutex_lock(&ts->lock);
 	dev_info(&ts->spi->dev, "panel prepared: uploading touch FW\n");
+	/* M5.21: downstream tp_powercontrol_vddi(on) before reset
+	 * release. Panel prepare already enabled L13A; this second
+	 * consumer keeps it on across panel/touch ordering. */
+	if (ts->vcc_1v8 && regulator_enable(ts->vcc_1v8))
+		dev_warn(&ts->spi->dev, "vcc_1v8 enable failed\n");
+	else if (ts->vcc_1v8)
+		dev_info(&ts->spi->dev, "vcc_1v8 %d uV enabled=%d\n",
+			 regulator_get_voltage(ts->vcc_1v8),
+			 regulator_is_enabled(ts->vcc_1v8));
 	/* reset physical active-low: assert, then release */
 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 	usleep_range(10000, 11000);
@@ -779,6 +790,8 @@ static int nvt_panel_unpreparing(struct drm_panel_follower *follower)
 		nvt_cmd_store(ts, NVT_CMD_ENTER_SLEEP);
 	ts->running = false;
 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
+	if (ts->vcc_1v8)
+		regulator_disable(ts->vcc_1v8);
 	nvt_release_all(ts);
 	mutex_unlock(&ts->lock);
 	return 0;
@@ -870,6 +883,16 @@ static int nvt_probe(struct spi_device *spi)
 	if (IS_ERR(ts->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ts->reset_gpio),
 				     "reset gpio\n");
+	ts->vcc_1v8 = devm_regulator_get_optional(dev, "vcc_1v8");
+	if (PTR_ERR(ts->vcc_1v8) == -ENODEV)
+		ts->vcc_1v8 = NULL;
+	if (IS_ERR(ts->vcc_1v8))
+		return dev_err_probe(dev, PTR_ERR(ts->vcc_1v8),
+				     "vcc_1v8 supply\n");
+	if (ts->vcc_1v8) {
+		regulator_set_voltage(ts->vcc_1v8, 1800000, 1800000);
+		regulator_set_load(ts->vcc_1v8, 200000);
+	}
 	ts->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
 	if (IS_ERR(ts->irq_gpio))
 		ts->irq_gpio = NULL;

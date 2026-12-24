@@ -402,14 +402,15 @@
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
-	/* M5.20: downstream controller owns qupv3_se2 pinctrl
-	 * (overlay-common:544-548), child only ts_int. CS gpio57 was
-	 * muxed qup02 while cs-gpios toggled it as GPIO: pin never
-	 * saw CS, MISO read 0x00. CS is GPIO now (downstream child
-	 * cs-gpio=<&tlmm 57>), CLK/MOSI/MISO stay qup02. */
+	/* M5.21: downstream exact CS: controller pinctrl qupv3_se2
+	 * gpio45/56/57 + gpio46 MOSI, all qup02 (overlay-common
+	 * :427-482,544-548; blair-pinctrl qupv3_se2_spi_active).
+	 * Child cs-gpio=<&tlmm 57> is oplus bookkeeping for the
+	 * display driver's LCD_CTL_CS events, NOT spi cs-gpios:
+	 * GENI hardware CS0 (reg 0) drives gpio57. M5.20 GPIO-CS
+	 * also read 0x00, so CS was not the root cause. */
 	pinctrl-names = "default";
-	pinctrl-0 = <&ts_spi_active &ts_cs_active>;
-	cs-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&ts_spi_active>;
 	/* M5.19: fitted touch IC is Novatek NT36672C, not Ilitek.
 	 * Device cmdline: oplus_bsp_tp_custom...:tp_nt36672c_tm.
 	 * Ilitek ICE dummy read 0 + periodic IRQ, no reports.
@@ -436,6 +437,16 @@
 		wakeup-source;
 		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
 		firmware-name = "novatek/FW_NF_NT36672C_TIANMA.bin";
+		/* M5.21: touch IO rail. Downstream common driver
+		 * regulator_get "vcc_1v8" 1.8V/200mA + "vdd_2v8"
+		 * (touchpanel_common_driver init_power_control);
+		 * oscar node carries no supply props, rails are the
+		 * panel's: vddio = L13A (holi-sde-display vddio-supply
+		 * =<&L13A>, labibb entry 1.8V/62mA post-on 20ms).
+		 * Our DTS never connected vddio, so L13 had no
+		 * consumer and could be disabled unused: display
+		 * (lab/ibb bias) lived, touch SPI read 0x00. */
+		vcc_1v8-supply = <&pm6125_l13>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2412>;
 		/* NT36672C reports display pixels (12-bit or high-reso) */
@@ -1043,11 +1054,12 @@
 				enp-gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
 				enn-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
 
-				/* UNPROVEN rails, see header:
-				 * vddio-supply = <&...>; 1.8V/62mA
-				 * lab-supply = <&...>;   4.6-6.0V
-				 * ibb-supply = <&...>;   4.6-6.0V
-				 */
+				/* M5.21: vddio = L13A exact downstream
+				 * (holi-sde-display.dtsi vddio-supply,
+				 * labibb entry 1.8V/62mA). lab/ibb are
+				 * external bias (ENP53/ENN99 + WL2868C),
+				 * no PMIC lcdb node on oscar. */
+				vddio-supply = <&pm6125_l13>;
 
 				pinctrl-names = "default";
 				pinctrl-0 = <&panel_pins>;
@@ -1112,21 +1124,14 @@
 	};
 
 	ts_spi_active: ts-spi-active-state {
-		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO qup02
-		 * (overlay-common:428-468). gpio57 CS excluded M5.20:
-		 * cs-gpios needs it as GPIO, qup02 mux disconnected it. */
-		pins = "gpio45", "gpio46", "gpio56";
+		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO, gpio57 CS0:
+		 * all qup02, drive6, bias-disable (overlay-common
+		 * :427-482 exact; MOSI config pins typo gpio06 in
+		 * downstream active state, mux gpio46 is what counts) */
+		pins = "gpio45", "gpio46", "gpio56", "gpio57";
 		function = "qup02";
 		drive-strength = <6>;
 		bias-disable;
-	};
-
-	ts_cs_active: ts-cs-active-state {
-		pins = "gpio57";
-		function = "gpio";
-		drive-strength = <6>;
-		bias-disable;
-		output-high; /* CS idle high */
 	};
 
 	panel_pins: panel-pins-state {

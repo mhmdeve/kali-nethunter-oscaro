@@ -77,6 +77,15 @@ protocol-level items are marked unknown, not guessed.
   (fw_eventbuf_prot 0xF1) x/y be16 panel coords 4320x9648 scaled
   to display; normal protocol assumed display pixels.
   WDT pattern 0xFD/0xFE x6 -> reload; ESD 0x77 x6 -> ignore.
+- M5.19/M5.20 device: chip id 00x6, CRC 0, IRQ periodic, reports 0
+  (15MHz native CS and 9.6MHz GPIO CS both zero). Root suspect
+  M5.21: panel vddio L13A (holi-sde-display vddio-supply, labibb
+  1.8V/62mA) was never connected in our DTS, so touch IO rail had
+  no consumer; downstream touch power is vcc_1v8 1.8V/200mA +
+  vdd_2v8 (common driver), reset release = gpio21 high, SPI mode 0
+  chip_select 0, CS gpio57 qup02 hardware (cs-gpio prop is display
+  LCD_CTL_CS bookkeeping). M5.21 wires L13A to panel vddio + touch
+  vcc_1v8, native CS restored.
 - Unproven until Hamza tests: chip-id answer, CRC/reset-state,
   fw-info, orientation, wake re-upload. Debug:
   `dmesg | grep -i nt36672c`, `/sys/kernel/debug/nt36672c/status`,
