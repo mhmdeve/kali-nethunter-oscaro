@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.48"
+VER="${KVER}-oscaro-m5.49"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -503,19 +503,23 @@ echo "M5.46 GPU DT status=$GPU_DT (default on, OSCARO_GPU=0 to disable)"
 # page tables break (msm_iommu "No per-process page tables").
 grep -q '"qcom,adreno-smmu"' "$KDTS" || { echo "ERROR M5.47 adreno-smmu compatible missing in DTS" >&2; exit 1; }
 echo "M5.47 adreno-smmu compatible OK"
-# M5.48: GPU must vote VDDGX (core rail, downstream
-# vdd-parent=S8A) + VDDCX; VDDCX-only left GX at low_svs
-# while devfreq initial_freq=fast_rate: CP hang + bad fonts.
-grep -q "power-domains = <&rpmpd SM6375_VDDGX>" "$KDTS" || {
-  echo "ERROR M5.48 GPU VDDGX power-domain missing in DTS" >&2; exit 1; }
-grep -q "required-opps = <&rpmpd_opp_turbo_no_cpr>, <&rpmpd_opp_turbo_no_cpr>" "$KDTS" || {
-  echo "ERROR M5.48 GPU duplicated required-opps missing" >&2; exit 1; }
-echo "M5.48 GPU VDDGX+VDDCX vote OK"
+# M5.49: GPU single VDDGX power-domain (core rail,
+# downstream vdd-parent=S8A). M5.48 GX+CX two domains
+# rebooted: genpd assigns OPP required-dev only for a
+# single domain (pmdomain/core.c __genpd_dev_pm_attach),
+# msm never attaches a list, so neither rail was voted.
+grep -q "power-domains = <&rpmpd SM6375_VDDGX>;" "$KDTS" || {
+  echo "ERROR M5.49 GPU single VDDGX power-domain missing in DTS" >&2; exit 1; }
+if grep -q "SM6375_VDDGX>, <&rpmpd SM6375_VDDCX" "$KDTS"; then
+  echo "ERROR M5.49 GPU two power-domains present (genpd required-dev never assigned)" >&2; exit 1; fi
+if grep -qE "required-opps = <&rpmpd_opp_[a-z_]+>, <&rpmpd_opp_" "$KDTS"; then
+  echo "ERROR M5.49 duplicated required-opps present in DTS" >&2; exit 1; fi
+echo "M5.49 GPU single VDDGX vote OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.48.config)"
+log "Configuring kernel (oscaro-m5.49.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -726,7 +730,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.48.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.49.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
