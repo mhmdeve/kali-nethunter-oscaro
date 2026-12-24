@@ -53,9 +53,9 @@ oscaro_extract_zap() {
   cat /tmp/lp-vendor.log; cat /tmp/lp-vendor.extents
   # M5.40: helper log to kmsg too - M5.39 dmesg showed only
   # "extent not found", cause (geometry/names) was console-only.
-  sed 's/^/OSCARO M5.40 lp: /' /tmp/lp-vendor.log > /dev/kmsg 2>/dev/null
-  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.40 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
-  echo "OSCARO M5.40 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
+  sed 's/^/OSCARO M5.41 lp: /' /tmp/lp-vendor.log > /dev/kmsg 2>/dev/null
+  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.41 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
+  echo "OSCARO M5.41 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
   VDEV="$sup"; VOFF=0; VSIZE=""
   if [ "$(wc -l < /tmp/lp-vendor.extents)" -gt 1 ]; then
     # multi-extent vendor: concatenate extents to tmpfs image, loop that

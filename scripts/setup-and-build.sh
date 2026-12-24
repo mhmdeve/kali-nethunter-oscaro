@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.40"
+VER="${KVER}-oscaro-m5.41"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -470,7 +470,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.40.config)"
+log "Configuring kernel (oscaro-m5.41.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -612,6 +612,59 @@ for b in rmtfs tqftpserv oscaro-lp-vendor; do
     echo "ERROR $b is not arm64; refusing to package" >&2; exit 1; }
 done
 ls -l "$ROOT/usr/sbin/rmtfs" "$ROOT/usr/sbin/tqftpserv" "$ROOT/usr/sbin/oscaro-lp-vendor"
+# M5.41 firmware check FAIL LOUD: every firmware file the initramfs
+# must carry, present + non-empty, before packaging. Zap is the one
+# exception: device-signed, extracted at runtime from vendor in
+# super (never in git/initramfs), so instead prove the extractor
+# here: host-compile oscaro-lp-vendor and run it on a synthetic
+# super with exact AOSP layout (geometry@4096, backup geo@8192,
+# metadata@12288). M5.40 probed 8192/end-of-super -> vendor never
+# found -> zap -2 on device. This test would have caught it.
+for f in lib/firmware/qcom/a630_sqe.fw \
+         lib/firmware/ath10k/WCN3990/hw1.0/board-2.bin \
+         lib/firmware/ath10k/WCN3990/hw1.0/firmware-5.bin \
+         lib/firmware/qca/crbtfw21.tlv lib/firmware/qca/crnv21.bin \
+         lib/firmware/regulatory.db lib/firmware/regulatory.db.p7s \
+         lib/firmware/ilitek/AB258_DS_ILI001.bin \
+         usr/sbin/rmtfs usr/sbin/tqftpserv usr/sbin/oscaro-lp-vendor; do
+  [ -s "$ROOT/$f" ] || { echo "ERROR firmware/initramfs file missing or empty: $f" >&2; exit 1; }
+done
+echo "firmware check OK: sqe ath10k qca regdb touch rmtfs tqftpserv lp-vendor present"
+HOSTCC="$(command -v cc || command -v gcc || true)"
+[ -n "$HOSTCC" ] || { echo "ERROR no host cc/gcc for LP synthetic test" >&2; exit 1; }
+"$HOSTCC" -O2 -Wall -Wextra -o "$SRC/oscaro-lp-vendor.host" "$REPO/initramfs/oscaro-lp-vendor.c" || {
+  echo "ERROR oscaro-lp-vendor host compile failed" >&2; exit 1; }
+python3 - "$SRC/super-synth.img" <<'PYEOF'
+import struct, sys
+img = bytearray(12288 + 65536 * 6 + 1048576)
+def w32(off, v): struct.pack_into("<I", img, off, v)
+def w64(off, v): struct.pack_into("<Q", img, off, v)
+for goff in (4096, 8192):  # primary + backup geometry
+    w32(goff, 0x616c4467); w32(goff + 40, 65536); w32(goff + 44, 3)
+hdr = 12288  # primary metadata slot 0, exact AOSP offset
+w32(hdr, 0x414c5030); w32(hdr + 8, 256)
+# tables: partitions@0 (1x52), extents@52 (1x24), groups@76, blockdevs@76 (1x64)
+tables = bytearray(140)
+tables[0:8] = b"vendor_b"
+struct.pack_into("<III", tables, 40, 0, 1, 0)      # first, num, group
+struct.pack_into("<QII", tables, 52, 2048, 0, 0)   # sectors, type, pad
+struct.pack_into("<Q", tables, 52 + 12, 4096)      # target_data sector
+struct.pack_into("<I", tables, 52 + 20, 0)         # target_source
+struct.pack_into("<Q", tables, 76, 0)              # first_logical_sector
+for doff, vals in ((80, (0, 1, 52)), (92, (52, 1, 24)),
+                   (104, (76, 0, 0)), (116, (76, 1, 64))):
+    struct.pack_into("<III", img, hdr + doff, *vals)
+w32(hdr + 44, len(tables))
+img[hdr + 256:hdr + 256 + len(tables)] = tables
+open(sys.argv[1], "wb").write(img)
+PYEOF
+LP_OUT="$("$SRC/oscaro-lp-vendor.host" "$SRC/super-synth.img" 2>"$SRC/lp-synth.log")" || {
+  echo "ERROR LP synthetic test failed (vendor extent not found):" >&2
+  cat "$SRC/lp-synth.log" >&2; exit 1; }
+[ "$LP_OUT" = "2097152 1048576" ] || {
+  echo "ERROR LP synthetic extent wrong: got '$LP_OUT' want '2097152 1048576'" >&2
+  cat "$SRC/lp-synth.log" >&2; exit 1; }
+echo "LP synthetic test OK: vendor_b extent $LP_OUT (metadata@12288 exact)"
 printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"
 printf 'root:x:0:\n' > "$ROOT/etc/group"
 (cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
@@ -628,7 +681,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.40.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.41.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned

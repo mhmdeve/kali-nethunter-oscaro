@@ -13,8 +13,13 @@
  * and extent data/source at 16/24, so vendor was never found, zap -2.
  * M5.39 device: still not found, helper stderr went to console only
  * (not kmsg) so cause invisible in dmesg. M5.40: accept vendor /
- * vendor_a / vendor_b (lpmake naming varies), scan backup metadata
- * slots + backup geometry, log every partition name found. */
+ * vendor_a / vendor_b, log every partition name. M5.40 device log:
+ * geometry ok (max_size=65536 slots=3) but NO slot/part lines, so
+ * header magic failed at every probed offset. Root cause: layout
+ * exact vs AOSP liblp utility.cpp - reserved 4096, primary geometry
+ * @4096, BACKUP geometry @8192, primary metadata @12288+slot*max,
+ * backup metadata @12288+slots*max+slot*max (NOT end of super).
+ * Helper probed 8192 (backup geometry) and end-of-super. Fixed. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,17 +48,23 @@ int main(int argc, char **argv)
 	max_size = le32(geo + 40); slot_count = le32(geo + 44);
 	fprintf(stderr, "LP geometry max_size=%u slots=%u\n", max_size, slot_count);
 	{ off_t sup_sz = lseek(fd, 0, SEEK_END);
+	(void)sup_sz;
 	for (slot = 0; slot < (int)slot_count * 2 && slot < 8; slot++) {
-		/* primary slots after geometry, backup slots before
-		 * backup geometry at end of super (AOSP liblp) */
+		/* AOSP liblp utility.cpp exact: primary geometry @4096,
+		 * backup geometry @8192, primary metadata
+		 * @12288+slot*max_size, backup metadata right after
+		 * primary slots @12288+slot_count*max_size+slot*max. */
 		off_t moff = slot < (int)slot_count
-			? 8192 + (off_t)slot * max_size
-			: sup_sz - 4096 - (off_t)(slot - slot_count + 1) * max_size;
-		if (moff < 8192) continue;
+			? 12288 + (off_t)slot * max_size
+			: 12288 + (off_t)slot_count * max_size
+			  + (off_t)(slot - slot_count) * max_size;
 		unsigned char *tables; uint32_t i, tables_size, header_size;
 		uint32_t p_off,p_num,p_sz,e_off,e_num,e_sz,b_off,b_num,b_sz;
-		if (rd(fd, hdr, sizeof hdr, moff) || le32(hdr) != 0x414c5030U)
+		if (rd(fd, hdr, sizeof hdr, moff) || le32(hdr) != 0x414c5030U) {
+			fprintf(stderr, "slot %d off=%lld no header magic\n",
+				slot, (long long)moff);
 			continue;
+		}
 		header_size = le32(hdr + 8); tables_size = le32(hdr + 44);
 		p_off=le32(hdr+80); p_num=le32(hdr+84); p_sz=le32(hdr+88);
 		e_off=le32(hdr+92); e_num=le32(hdr+96); e_sz=le32(hdr+100);
