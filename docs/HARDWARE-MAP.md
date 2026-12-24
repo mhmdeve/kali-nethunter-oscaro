@@ -39,50 +39,47 @@ protocol-level items are marked unknown, not guessed.
   (GPU/GMU disabled, zap missing). Power locks, wake unproven —
   prepare/unprepare now log to dmesg for wake trace.
 
-## Touch — Ilitek ILI7807S SPI (full driver, device test pending)
+## Touch — Novatek NT36672C SPI (M5.19, device test pending)
 
-- Overlay-common:614-673: `ilitek,ili7807s@1` qupv3_se2_spi, 15 MHz,
-  reset gpio21, irq gpio22, cs gpio57, 10 touches, tx-rx 16x36,
-  panel coords 4320x9648, display 1080x2412, incell.
-  Alternate td4377@0 9.6 MHz same wiring (fitted IC unconfirmed;
-  driver now reads chip PID and fails loud if not 0x7807).
-- Downstream driver found 2026-12-24 in OnePlusOSS
-  `android_kernel_modules_and_devicetree_oneplus_sm6375` branch
-  `oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g`,
-  `vendor/oplus/kernel/touchpanel/oplus_touchscreen_v2/ilitek/ilitek7807s/`
-  (the msm-5.4 repo only has a symlink to it). Protocol, all traced
-  file:line in the driver header: SPI mode 0, effective 10 MHz
-  (freq[SPI_CLK=9] overrides DT 15 MHz), write `[82 len_be16 payload]`,
-  read `[83 0..]` ACK 0xA3 at rx[1] payload rx[3..], ICE mode for
-  chip-ID/IRAM, IRQ falling (irq-gpio flags 0x2002), reset physical
-  active-low 1/5/10 ms (M5.16 ACTIVE_HIGH held IC in reset = IRQ 0;
-  DTS fixed back to ACTIVE_LOW).
-- No-flash: AP firmware host-downloaded to IRAM on every panel
-  power-on (`lcd_trigger_load_tp_fw_support` -> drm_panel_follower
-  re-upload; unprepare = sleep-deep cmd + assert reset). Blob
-  AB258_DS_ILI001 139520 B crc32 `4151335b` is an ILI container:
-  AP 81920 B -> IRAM 0, DATA 8192 B -> 0x20900, TUNING 512 B ->
-  0x20700 (MP/GESTURE blocks not uploaded in AP mode), per-block
-  MSB-CRC32 + HW DMA CRC verify, code reset 0x40040=0xAE.
-  Core 1.6.0.0, protocol 5.6.0, report-by-pixel.
-- Report: 72 B id 0x5B, 10x5 B points at offset 4 (id byte + 3
-  info bytes; x/y be16 panel pixels, major), negated-sum
-  checksum; scaled to 1080x2412 input. 43 B id 0x5A low-res
-  format decoded as fallback. M5.17 offset 3 = one-byte shift =
-  rotated/garbage touch on device; fixed M5.18. No swap/invert
-  downstream (common driver straight to ABS_MT_POSITION_X/Y,
-  abs max panel-coords; overlay has no swap/invert props).
-- Build is automatic: `setup-and-build.sh` fetches
-  `oscar-21707-tp.dtsi` from OnePlusOSS once into
-  `src/firmware-cache/` (gitignored), runs
-  `scripts/extract-touch-fw.py` (CRC-verified) every build, puts
-  the blob in initramfs `lib/firmware/ilitek/`, fails loud if
-  missing. Just `git pull && bash scripts/build-and-flash.sh`.
-  Never commit the blob/dtsi.
-- Unproven until Hamza tests: chip PID answer, DMA CRC pass,
-  info-query INT pulses, first report id/checksum, coordinate
-  orientation/scale, wake re-upload. Debug: `dmesg | grep -i ili7807`,
-  `/sys/kernel/debug/ili7807s/status`, `reload_fw`, `trigger_read`.
+- Identity corrected 2026-12-24 from Hamza unit log: cmdline
+  `oplus_bsp_tp_custom...ili7807s...:tp_nt36672c_tm`. The 21707
+  overlay describes ilitek@1 + synaptics@0 alternates, but the
+  fitted IC is NT36672C Tianma: Ilitek ICE dummy read returned
+  0x00000000, FW upload failed -19, IRQ22 pulsed every ~4.39 s
+  with zero reports. Ilitek driver replaced (file kept in repo,
+  unused; snapshot pushes cannot delete).
+- Downstream driver: OnePlusOSS modules repo
+  `oplus_touchscreen_v2/Novatek/NT36672C_noflash/` + util_interface
+  SPI framing. Compatible `novatek,nf_nt36672c`, reg 0, SPI mode 0,
+  15 MHz (colombo novatek@0 DT, tp_type=7 TM), irq gpio22,
+  reset gpio21 physical active-low, cs gpio57, 1080x2412, 10 touches.
+- SPI framing exact: write first byte |= 0x80; read first byte
+  &= 0x7F, len+1 transfer, payload at rx[2..]. Page set
+  `[0xFF, addr>>15, addr>>7]`, offset addr&0x7F.
+- Chip trim id at page 0x1F600 offset 0x4E after bootloader reset
+  (0x3F0FE=0x69): {0x0C,*,*,0x72,0x66,0x03}. Event buf 0x22D00,
+  host cmd 0x50, reset-complete 0x60 (0xA0..0xAF), fw-info 0x78.
+- No-flash FW: stock `odm/firmware/tp/21708/FW_NF_NT36672C_TIANMA.img`
+  (Lineage proprietary-files; 21707 dir has only ILI/TD4377).
+  FwUp container: 0x50 header, inner size at +0x0c, 0x80 sig tail;
+  inner 139264 B, NVT end flag, bin checksum verified.
+  `scripts/extract-touch-fw.py` strips/verifies at build, blob
+  never committed. Upload: bin-header partitions (ILM SRAM 0,
+  DLM SRAM 0x27040, info sections), 256 B chunks, HW CRC banks
+  (ILM/DLM des/len/golden 0x3F1xx), BLD CRC enable 0x3F30E bit7,
+  fw-crc cmd 0xAE, boot-ready 0x3F10D, reset-state poll, fw-info.
+  Panel follower re-uploads on wake; unprepare = sleep cmd 0x11
+  + assert reset.
+- Report: 79 B read, checksum byte 65 (negated sum of bytes 1..64),
+  10x6 B records at offset 1: id=byte>>3 -1, state byte&7 in
+  {1,2}; normal x=(b1<<4)|(b3>>4) y=(b2<<4)|(b3&0xF) w=b4
+  p=b5 (+hi bytes 63/64 for fingers 0/1, cap 1000); high-reso
+  (fw_eventbuf_prot 0xF1) x/y be16, w=b5. Display pixels direct.
+  WDT pattern 0xFD/0xFE x6 -> reload; ESD 0x77 x6 -> ignore.
+- Unproven until Hamza tests: chip-id answer, CRC/reset-state,
+  fw-info, orientation, wake re-upload. Debug:
+  `dmesg | grep -i nt36672c`, `/sys/kernel/debug/nt36672c/status`,
+  `reload_fw`, `trigger_read`.
 
 ## Keys — exact mapping (21707)
 

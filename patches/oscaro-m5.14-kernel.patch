@@ -153,18 +153,19 @@
  
  endif
 +
-+config TOUCHSCREEN_ILITEK_ILI7807S_SPI
-+	tristate "Ilitek ILI7807S SPI touchscreen (oscaro bring-up)"
++config TOUCHSCREEN_NOVATEK_NT36672C_SPI
++	tristate "Novatek NT36672C no-flash SPI touchscreen (oscaro)"
 +	depends on SPI
++	select DRM_PANEL
 +	help
-+	  Raw-capture bring-up driver; protocol decode TBD.
++	  NT36672C TDDI touch, host-downloaded firmware (oscaro).
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -119,3 +119,4 @@
  obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
  obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
  obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
-+obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o
++obj-$(CONFIG_TOUCHSCREEN_NOVATEK_NT36672C_SPI) += novatek-nt36672c-spi.o
 --- a/drivers/net/wireless/ath/ath10k/qmi.c
 +++ b/drivers/net/wireless/ath/ath10k/qmi.c
 @@ -29,6 +29,147 @@

@@ -402,11 +402,17 @@
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
-	cs-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>, <&tlmm 57 GPIO_ACTIVE_LOW>;
-	touchscreen@1 {
-		compatible = "ilitek,ili7807s";
-		reg = <1>;
-		spi-max-frequency = <15000000>; /* OnePlusOSS overlay:614-621 ilitek 15MHz */
+	cs-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
+	/* M5.19: fitted touch IC is Novatek NT36672C, not Ilitek.
+	 * Device cmdline: oplus_bsp_tp_custom...:tp_nt36672c_tm.
+	 * Ilitek ICE dummy read 0 + periodic IRQ, no reports.
+	 * Downstream novatek node (colombo overlay-common, tp_type=7
+	 * TM): compatible novatek,nf_nt36672c, reg 0, 15MHz, irq
+	 * gpio22, reset gpio21 -- same wiring as 21707 overlay. */
+	touchscreen@0 {
+		compatible = "novatek,nf_nt36672c";
+		reg = <0>;
+		spi-max-frequency = <15000000>;
 		/* M5.15 IRQ0 fix: overlay interrupts=<22 0x0> irq-gpio=<&tlmm 22
 		 * 0x2002> (:624-625) + ts_int_active pinctrl gpio22 input
 		 * bias-disable drive8 (:232-244) was missing in DTS, so pin
@@ -414,22 +420,18 @@
 		 * pinctrl + irq-gpios + wakeup-source. */
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
-		/* Reset is physical active-low: downstream ili_tp_reset()
-		 * drives gpio21 1(1ms)->0(5ms)->1(10ms) and power-off
-		 * holds it low (ili7807s_qcom.c:2414-2424,2580-2590);
-		 * overlay poweron pinctrl output-low = held in reset
-		 * until the driver pulses it. M5.16 ACTIVE_HIGH left
-		 * gpio21 physical LOW = IC held in reset, IRQ count 0. */
+		/* Reset physical active-low: overlay poweron pinctrl
+		 * output-low = held in reset until driver releases;
+		 * downstream nvt power_control drives gpio21 high. */
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_spi_active>;
 		wakeup-source;
 		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
-		firmware-name = "ilitek/AB258_DS_ILI001.bin";
+		firmware-name = "novatek/FW_NF_NT36672C_TIANMA.bin";
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2412>;
-		/* overlay-common:630-636: FW reports panel pixels */
-		touchpanel,panel-coords = <4320 9648>;
+		/* NT36672C reports display pixels (12-bit or high-reso) */
 		touchpanel,display-coords = <1080 2412>;
 	};
 };

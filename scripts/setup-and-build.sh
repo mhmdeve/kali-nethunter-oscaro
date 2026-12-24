@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.18 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.19 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.18"
+VER="${KVER}-oscaro-m5.19"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -110,7 +110,34 @@ else:
     sys.exit("ERROR: dpu_encoder DSC MULTIPLEX block not recognised")
 PYEOF
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
-copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
+copy_if_changed "$REPO/patches/m5/novatek-nt36672c-spi.c" "$K/drivers/input/touchscreen/"
+# M5.19: touch IC is NT36672C (cmdline tp_nt36672c_tm), Ilitek driver
+# replaced. Existing incremental trees already carry the old
+# Kconfig/Makefile symbol and the patch above is skipped there --
+# rename in place, idempotently, no clean build.
+python3 - "$K/drivers/input/touchscreen/Kconfig" "$K/drivers/input/touchscreen/Makefile" <<'PYEOF'
+import sys
+kc, mk = sys.argv[1], sys.argv[2]
+s = open(kc).read()
+if "TOUCHSCREEN_NOVATEK_NT36672C_SPI" not in s:
+    s = s.replace("TOUCHSCREEN_ILITEK_ILI7807S_SPI",
+                  "TOUCHSCREEN_NOVATEK_NT36672C_SPI")
+    s = s.replace("Ilitek ILI7807S SPI touchscreen (oscaro bring-up)",
+                  "Novatek NT36672C no-flash SPI touchscreen (oscaro)")
+    s = s.replace("Raw-capture bring-up driver; protocol decode TBD.",
+                  "NT36672C TDDI touch, host-downloaded firmware (oscaro).")
+    if "depends on SPI\n\tselect DRM_PANEL" not in s:
+        s = s.replace("depends on SPI\n\thelp\n\t  NT36672C",
+                      "depends on SPI\n\tselect DRM_PANEL\n\thelp\n\t  NT36672C")
+    open(kc, "w").write(s)
+    print("renamed touch Kconfig symbol to NOVATEK_NT36672C_SPI")
+s = open(mk).read()
+if "novatek-nt36672c-spi.o" not in s:
+    s = s.replace("obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o",
+                  "obj-$(CONFIG_TOUCHSCREEN_NOVATEK_NT36672C_SPI) += novatek-nt36672c-spi.o")
+    open(mk, "w").write(s)
+    print("renamed touch Makefile object to novatek-nt36672c-spi.o")
+PYEOF
 log "Installing oscaro DTS"
 copy_if_changed "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" \
    "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dts"
@@ -118,7 +145,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.18.config)"
+log "Configuring kernel (oscaro-m5.19.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -202,29 +229,28 @@ done
 fetch_fw "$REGDB/regulatory.db" regulatory.db
 fetch_fw "$REGDB/regulatory.db.p7s" regulatory.db.p7s
 ls -l "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/qcom/a630_sqe.fw"
-# Touch headfile fw (proprietary, extracted locally, never in git).
-# Automatic: fetch oscar-21707-tp.dtsi from OnePlusOSS once, cache it
-# and the extracted blob under src/firmware-cache/ (gitignored via
-# src/), re-extract + CRC-verify on every build when the dtsi is
-# cached. Fail loud: a build without touch fw is a broken build.
-TP_DTSI="$FWCACHE/oscar-21707-tp.dtsi"
-TP_BIN="$FWCACHE/ilitek/AB258_DS_ILI001.bin"
-if [ ! -s "$TP_DTSI" ] && [ ! -s "$TP_BIN" ]; then
-  log "Fetching touch firmware source (OnePlusOSS oscar-21707-tp.dtsi)"
-  curl -fsL "https://raw.githubusercontent.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm6375/oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g/vendor/qcom/proprietary/devicetree/oscar/oscar-21707-tp.dtsi" \
-    -o "$TP_DTSI.tmp" || { echo "ERROR touch fw dtsi download failed" >&2; exit 1; }
-  mv "$TP_DTSI.tmp" "$TP_DTSI"
+# Touch firmware (proprietary, extracted locally, never in git).
+# Fitted IC is NT36672C Tianma (cmdline tp_nt36672c_tm); stock blob
+# odm/firmware/tp/21708/FW_NF_NT36672C_TIANMA.img is an oplus FwUp
+# container. Fetch once, cache under src/firmware-cache/ (gitignored
+# via src/), strip+verify on every build. Fail loud: a build without
+# touch fw is a broken build.
+TP_IMG="$FWCACHE/FW_NF_NT36672C_TIANMA.img"
+TP_BIN="$FWCACHE/novatek/FW_NF_NT36672C_TIANMA.bin"
+if [ ! -s "$TP_IMG" ]; then
+  log "Fetching touch firmware (stock odm FW_NF_NT36672C_TIANMA.img)"
+  curl -fsL "https://raw.githubusercontent.com/TheMuppets/proprietary_vendor_oneplus_sm6375-common/lineage-24.0/proprietary/odm/firmware/tp/21708/FW_NF_NT36672C_TIANMA.img" \
+    -o "$TP_IMG.tmp" || { echo "ERROR touch fw download failed" >&2; exit 1; }
+  mv "$TP_IMG.tmp" "$TP_IMG"
 fi
-if [ -s "$TP_DTSI" ]; then
-  python3 "$REPO/scripts/extract-touch-fw.py" "$TP_DTSI" "$FWCACHE" || {
-    echo "ERROR touch fw extraction/CRC verify failed" >&2; exit 1; }
-fi
+python3 "$REPO/scripts/extract-touch-fw.py" "$TP_IMG" "$FWCACHE" || {
+  echo "ERROR touch fw FwUp strip/verify failed" >&2; exit 1; }
 [ -s "$TP_BIN" ] || { echo "ERROR touch fw missing: $TP_BIN" >&2; exit 1; }
-[ "$(stat -c%s "$TP_BIN")" = "139520" ] || {
-  echo "ERROR touch fw size $(stat -c%s "$TP_BIN") != 139520" >&2; exit 1; }
-mkdir -p "$ROOT/lib/firmware/ilitek"
-copy_if_changed "$TP_BIN" "$ROOT/lib/firmware/ilitek/AB258_DS_ILI001.bin"
-echo "touch fw: AB258_DS_ILI001.bin (139520 bytes) in initramfs"
+[ "$(stat -c%s "$TP_BIN")" = "139264" ] || {
+  echo "ERROR touch fw size $(stat -c%s "$TP_BIN") != 139264" >&2; exit 1; }
+mkdir -p "$ROOT/lib/firmware/novatek"
+copy_if_changed "$TP_BIN" "$ROOT/lib/firmware/novatek/FW_NF_NT36672C_TIANMA.bin"
+echo "touch fw: FW_NF_NT36672C_TIANMA.bin (139264 bytes) in initramfs"
 # Modem daemons rmtfs+tqftpserv (linux-msm) + oscaro-lp-vendor: build
 # static arm64 from source, cached in src/. Previously only copied from
 # PATH with a warn -> native build had none, modem never started in
@@ -273,7 +299,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.18.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.19.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned
