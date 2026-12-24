@@ -31,7 +31,18 @@ fi
 export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=$HOME/.local/share/gmobile/display-panels
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
-dbus-run-session -- /usr/bin/phoc -v -S -C /usr/share/phosh/phoc.ini -E /usr/local/sbin/oscaro-phosh-session
+# M5.63 phosh on systemd user bus (private bus hid user
+# services/polkit agent, slider/battery tiles dead); phoc
+# scale-2 ini (300% made settings narrow). Fallback private.
+PHOC_INI=/usr/share/phosh/phoc.ini
+[ -f /etc/phosh/oscaro-phoc.ini ] && PHOC_INI=/etc/phosh/oscaro-phoc.ini
+echo "phoc ini=$PHOC_INI backlight: $(ls -l /sys/class/backlight/*/brightness 2>&1)"
+if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  /usr/bin/phoc -v -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+else
+  dbus-run-session -- /usr/bin/phoc -v -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+fi
 RC=$?; echo "=== phoc exited rc=$RC $(date) ==="; sync; exit $RC
 EOP
 cat > "$R/usr/local/sbin/oscaro-phosh-session" <<'EOS'
@@ -275,12 +286,101 @@ EOPDD
   chmod 666 "$R/var/log/oscaro-plasma.log" "$R/var/log/oscaro-phosh.log"
 printf 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%%k/brightness"\n' \
   > "$R/etc/udev/rules.d/99-oscaro-backlight.rules"
-for g in video bluetooth input render; do
+for g in video bluetooth input render netdev plugdev audio sudo seat; do
   grep -q "^$g:" "$R/etc/group" 2>/dev/null || continue
   grep -q "^$g:.*kali" "$R/etc/group" || \
     sed -i "s/^$g:\([^:]*:[^:]*:\)\(.*\)/$g:\1\2,kali/" "$R/etc/group"
   sed -i "s/^$g:\([^:]*:[^:]*:\),kali/$g:\1kali/" "$R/etc/group"
 done
+      # M5.63 Hamza photos: Phosh slider dead (Plasma worked),
+      # polkit "Incorrect permissions on polkit-agent-helper-1
+      # (needs to be setuid root)", battery tile 0%, WiFi auth
+      # prompt. Root cause class: userdata image extraction
+      # stripped setuid bits (make-userdata fixed sudo only),
+      # udev backlight rule ACTION=add only, phosh on private
+      # dbus-run-session bus. Repair EVERY boot, fail loud:
+      for f in "$R"/usr/lib/polkit-1/polkit-agent-helper-1 \
+               "$R"/usr/libexec/polkit-agent-helper-1 \
+               "$R"/usr/bin/sudo "$R"/usr/bin/pkexec "$R"/usr/bin/su; do
+        [ -e "$f" ] || continue
+        chown root:root "$f" 2>/dev/null; chmod 4755 "$f" 2>/dev/null
+        echo "M5.63 setuid: $(ls -l "$f")"
+      done
+      # polkit rules: kali is the phone owner, no auth prompts
+      # for NM/upower/logind/bluetooth (JS rules + legacy pkla).
+      mkdir -p "$R"/etc/polkit-1/rules.d \
+        "$R"/etc/polkit-1/localauthority/50-local.d
+      cat > "$R"/etc/polkit-1/rules.d/49-oscaro-kali.rules <<'EOPK'
+polkit.addRule(function(action, subject) {
+    if (subject.user == "kali" && (
+        action.id.indexOf("org.freedesktop.NetworkManager.") == 0 ||
+        action.id.indexOf("org.freedesktop.UPower.") == 0 ||
+        action.id.indexOf("org.freedesktop.login1.") == 0 ||
+        action.id.indexOf("org.bluez.") == 0)) {
+        return polkit.Result.YES;
+    }
+});
+EOPK
+      cat > "$R"/etc/polkit-1/localauthority/50-local.d/49-oscaro-kali.pkla <<'EOPK2'
+[Oscar o kali network/power]
+Identity=unix-user:kali
+Action=org.freedesktop.NetworkManager.*;org.freedesktop.UPower.*;org.freedesktop.login1.*;org.bluez.*
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes
+EOPK2
+      # Backlight: udev add+change, group video writable; also
+      # fix live sysfs now (init) / at boot (oscaro-perms svc),
+      # phosh writes sysfs via logind session, powerdevil direct.
+      printf 'SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod 664 /sys/class/backlight/%%k/brightness"\n' \
+        > "$R"/etc/udev/rules.d/99-oscaro-backlight.rules
+      cat > "$R"/usr/local/sbin/oscaro-perms <<'EOPERMS'
+#!/bin/sh
+# oscaro-perms: setuid + backlight + polkit repair (root, boot)
+for f in /usr/lib/polkit-1/polkit-agent-helper-1 \
+         /usr/libexec/polkit-agent-helper-1 \
+         /usr/bin/sudo /usr/bin/pkexec /usr/bin/su; do
+  [ -e "$f" ] || continue
+  chown root:root "$f" 2>/dev/null; chmod 4755 "$f" 2>/dev/null
+  ls -l "$f"
+done
+for b in /sys/class/backlight/*; do
+  [ -e "$b/brightness" ] || continue
+  chgrp video "$b/brightness" 2>/dev/null; chmod 664 "$b/brightness" 2>/dev/null
+  ls -l "$b/brightness"; echo "$b cur=$(cat $b/brightness) max=$(cat $b/max_brightness)"
+done
+for d in /sys/class/power_supply/*; do
+  [ -e "$d/uevent" ] && echo "-- $d" && grep -E "NAME|TYPE|STATUS|CAPACITY|PRESENT|ONLINE" "$d/uevent"
+done
+systemctl start polkit.service upower.service 2>/dev/null || true
+upower -e 2>&1 | head -10
+EOPERMS
+      chmod 755 "$R"/usr/local/sbin/oscaro-perms
+      cat > "$R"/etc/systemd/system/oscaro-perms.service <<'EOPS'
+[Unit]
+Description=Oscar o setuid/backlight/polkit repair
+After=systemd-udevd.service dbus.service
+Before=phosh.service multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oscaro-perms
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOPS
+      ln -sf /etc/systemd/system/oscaro-perms.service \
+        "$R"/etc/systemd/system/multi-user.target.wants/oscaro-perms.service
+      ln -sf /lib/systemd/system/polkit.service \
+        "$R"/etc/systemd/system/multi-user.target.wants/polkit.service 2>/dev/null
+      # Alignment: phoc scale 2 (was 300% -> 360px logical,
+      # settings narrow/right), gmobile cutout json above.
+      mkdir -p "$R"/etc/phosh
+      cat > "$R"/etc/phosh/oscaro-phoc.ini <<'EOPHOC'
+[output:DSI-1]
+scale = 2
+rotate = normal
+EOPHOC
+      echo "M5.63 setuid/polkit/backlight/perms/phoc-scale written"
 cat > "$R/usr/share/plasma-mobile-device-presets/oneplus,nord-ce2-lite.conf" <<'EOPRESET'
 [Panels][Top]
 statusBarHeight=123
@@ -376,6 +476,9 @@ runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=u
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user status org.kde.Solid.PowerManagement 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
 for b in /sys/class/backlight/*; do [ -e "$b/brightness" ] && runuser -u kali -- test -w "$b/brightness" && echo "kali can write $b/brightness OK" || echo "kali CANNOT write $b/brightness"; done
+echo "== setuid/polkit =="; ls -l /usr/lib/polkit-1/polkit-agent-helper-1 /usr/bin/sudo /usr/bin/pkexec 2>&1
+cat /etc/polkit-1/rules.d/49-oscaro-kali.rules 2>&1 | head -5
+loginctl list-sessions --no-legend 2>&1; loginctl show-session $(loginctl list-sessions --no-legend 2>/dev/null | awk 'NR==1{print $1}') -p Active -p Seat -p Type 2>&1
 echo "== dmesg =="; dmesg | grep -iE "ili7807s: bl|backlight" | tail -20
 EOBL
 cat > "$R/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
@@ -450,6 +553,11 @@ rfkill unblock bluetooth || true
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user daemon-reload 2>/dev/null
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user restart plasma-powerdevil.service 2>/dev/null || echo "WARN powerdevil user service restart failed (starts with Plasma)"
 sleep 2; pgrep -a powerdevil || echo "WARN powerdevil not running yet: journalctl --user -u plasma-powerdevil -n 30"
+for f in /usr/lib/polkit-1/polkit-agent-helper-1 /usr/libexec/polkit-agent-helper-1 /usr/bin/sudo /usr/bin/pkexec /usr/bin/su; do
+  [ -e "$f" ] && chown root:root "$f" && chmod 4755 "$f" && ls -l "$f"
+done
+oscaro-perms 2>/dev/null || /usr/local/sbin/oscaro-perms 2>/dev/null || true
+systemctl restart polkit.service upower.service NetworkManager.service 2>/dev/null || true
 echo "OK bluez+powerdevil+upower installed. Now: oscaro-bt --scan"
 echo "restart Plasma for slider: oscaro-session plasma"
 EOFIX
