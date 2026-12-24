@@ -13,11 +13,13 @@
  *     TE pin + DCS TE, TE gpio23, reset gpio100  :35-38,315-317
  *     1080x2412@120, hfp120 hbp117 hpw20,
  *       vbp36 vfp40 vpw4, 68x153mm              :40-55
- *     oplus on-command sequence (LP)             :163-239,273-275
- *     (M5.30: restored exact M5.28 display. M5.29 standard
- *      82-cmd sequence + standard PPS 0x0A + 53=20 gave black
- *      + PLL lock fail + dsi_err status5 on device, touch
- *      working; M5.28 oplus + vendor-PPS-only was visible.)
+ *     standard on-command sequence (LP)          :56-162,273
+ *     (M5.31: standard 82-cmd verbatim, vendor PPS inline.
+ *      M5.28/30 oplus 65-cmd + spliced vendor PPS = hybrid in
+ *      neither official sequence, visible pink, touch works.
+ *      M5.29 standard + extra std PPS + 53=20 = black/PLL
+ *      fail; PLL always-reprogram fix landed M5.30, so the
+ *      standard sequence alone was never cleanly tested.)
  *     off-command sequence                       :241-244
  *     DSC slice 540x12, 2/pkt, 8bpc/8bpp,
  *       block prediction                         :284-290
@@ -178,44 +180,62 @@ static const struct drm_dsc_config ili7807s_dsc = {
 	.flatness_min_qp = 3,
 };
 
-/* oplus on-command, part 1: up to and including sleep-out (0x11) */
+/* standard on-command, part 1: up to sleep-out (panel dtsi:56-119) */
 static void ili7807s_init_pre_pps(struct mipi_dsi_multi_context *ctx)
 {
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x06);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x08, 0x20);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x3e, 0xe2);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x06);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x48, 0x0f);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x4d, 0x80);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x4e, 0x40);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xc7, 0x05);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x03);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x81, 0x14);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x82, 0x15);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x83, 0x20);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x84, 0x02);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x84, 0x01);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x03);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x86, 0x47);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x87, 0x56);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xaf, 0x18);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x8c, 0xe2);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x8d, 0xe3);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x8e, 0xe5);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x8f, 0xe6);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x90, 0xe9);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x91, 0xeb);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x92, 0xee);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x93, 0xf0);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x94, 0xf6);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x95, 0xfa);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x96, 0xbf);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x97, 0xc4);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x98, 0xc7);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x99, 0xc9);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9a, 0xcf);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9b, 0xd4);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9c, 0xda);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9d, 0xe2);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9e, 0xeb);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0x9f, 0xfa);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x88, 0xdb);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x89, 0xe5);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8a, 0xed);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8b, 0xef);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb3, 0xe5);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa6, 0xe6);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xac, 0xfa);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa7, 0xf3);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xad, 0xe3);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8c, 0xad);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8d, 0xb1);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8e, 0xb4);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x8f, 0xb7);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x90, 0xbb);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x91, 0xbf);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x92, 0xc3);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x93, 0xc7);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x94, 0xca);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x95, 0xd5);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb4, 0xd9);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa8, 0xee);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xae, 0xde);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x96, 0x90);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x97, 0x97);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x98, 0x99);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x99, 0x9f);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9a, 0xa3);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9b, 0xa6);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9c, 0xa9);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9d, 0xbd);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9e, 0xc2);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x9f, 0xcc);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb5, 0xd0);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa0, 0xc0);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa1, 0x7e);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xa2, 0x7e);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb6, 0x00);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb7, 0xd0);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb8, 0xd0);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb1, 0x66);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xb2, 0x66);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x86, 0x6c);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x87, 0x6c);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x06);
+	mipi_dsi_dcs_write_seq_multi(ctx, 0x3e, 0xe2);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x00);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x53, 0x24);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x55, 0x01);
@@ -224,7 +244,7 @@ static void ili7807s_init_pre_pps(struct mipi_dsi_multi_context *ctx)
 	mipi_dsi_msleep(ctx, 63);
 }
 
-/* oplus on-command, part 2: after PPS, ends with display-on (0x29) */
+/* standard on-command, part 2: after PPS, display-on (dtsi:137-162) */
 static void ili7807s_init_post_pps(struct mipi_dsi_multi_context *ctx)
 {
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x0e);
@@ -243,9 +263,6 @@ static void ili7807s_init_post_pps(struct mipi_dsi_multi_context *ctx)
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xa6, 0x82);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xa7, 0x52);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xaa, 0x00);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x0b);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xe7, 0x4b);
-	mipi_dsi_dcs_write_seq_multi(ctx, 0xe8, 0x03);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x02);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0x1b, 0x00);
 	mipi_dsi_dcs_write_seq_multi(ctx, 0xff, 0x78, 0x07, 0x04);
@@ -368,28 +385,12 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	ili7807s_init_pre_pps(&ctx);
 
 	/*
-	 * DSC PPS at the official standard on-command position
-	 * (panel dtsi:118-140): after sleep-out (0x11 + 63 ms,
-	 * end of init_pre_pps), before the post-PPS regs
-	 * (pages 0x0e/0x0c/0x1e/0x0b/0x02, GRAM arbiter reset
-	 * 0xbd=0x01 :234-235) and display-on (0x29 :237-238),
-	 * LP (on-command-state :273, bl-dsc-cmd-state :314).
-	 * The oplus on-command (dtsi:163-239) omits PPS because
-	 * the downstream host sends it; the standard sequence is
-	 * the only official PPS position in the file.
-	 * History: M5.15/M5.16 PPS here + invented DSC MULTIPLEX
-	 * soft-slice bit = pink; M5.17 PPS after display-on +
-	 * MULTIPLEX = pink; M5.18+ PPS after display-on with
-	 * MULTIPLEX dropped = still pink. PPS here with
-	 * MULTIPLEX off (upstream-only, setup-and-build.sh
-	 * revert) is the untested official combination.
-	 * Vendor page 0x17 reg 0x20 verbatim (dtsi:121-136,
-	 * convert_rgb=1 PPS[4]=0x30, slice 540x12, 8bpp) first,
-	 * then standard PPS 0x0a (packed byte-identical: host
-	 * RC recompute yields downstream final_offset 4336,
-	 * nfl 2235, slice_bpg 2170, scale_inc 287, dec_delay
-	 * 526) + compression selector 1, like il79900a
-	 * vendor-page PPS (panel-ilitek-ili9882t.c).
+	 * M5.31: standard on-command verbatim (dtsi:56-162).
+	 * Vendor PPS page 0x17 inline after sleep-out + 63 ms,
+	 * before pages 0x0e/0x0c/0x1e/0x02/0x04 + display-on,
+	 * LP. No standard PPS 0x0a / selector / 53=20 added:
+	 * those confounded M5.29 (black + PLL fail). M5.30 PLL
+	 * always-reprogram fix kept; touch hook kept.
 	 */
 	{
 		static const u8 vendor_pps[] = {
@@ -415,15 +416,6 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
 						sizeof(vendor_pps));
 	}
-	/*
-	 * M5.28 vendor-PPS-only: official standard on-command
-	 * carries ONLY the vendor PPS long-write (panel
-	 * dtsi:121-136); oplus on-command carries neither PPS
-	 * nor selector (host sends unknown). Ours additionally
-	 * sent standard PPS 0x0a + compression selector 1 --
-	 * in neither official sequence. Removed; host DSC
-	 * config (dsi->dsc) still programs the encoder.
-	 */
 
 	ili7807s_init_post_pps(&ctx);
 	/* post-panel-on command: back to page 0 (panel dtsi:245-247) */
