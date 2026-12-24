@@ -25,8 +25,11 @@ bash install-kde-plasma.sh
 ```
 
 It installs `plasma-mobile plasma-workspace kwin-wayland
-plasma-nm plasma-pa xwayland maliit-keyboard
-qml6-module-org-kde-kirigami` from Kali (kali.download
+plasma-nm plasma-pa xwayland maliit-keyboard powerdevil
+bluez rfkill qml6-module-org-kde-kirigami` from Kali
+(powerdevil/bluez named explicitly: only Recommends, and
+`--no-install-recommends` dropped them, killing brightness
+slider, power button and BT — M5.50) (kali.download
 mirror + apt sandbox workaround already proven on device),
 falling back to the core Plasma Wayland set if
 `plasma-mobile` is unavailable. Plasma 6 names: obsolete

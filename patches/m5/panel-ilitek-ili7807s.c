@@ -511,6 +511,13 @@ static int ili7807s_panel_enable(struct drm_panel *panel)
 	}
 	pr_info("ili7807s: enable brightness=%d (core enables backlight)\n",
 		panel->backlight ? panel->backlight->props.brightness : -1);
+	/* M5.50 wake: write DCS brightness explicitly here too.
+	 * Core backlight_enable() runs after .enable, but if its
+	 * cached power/state already reads unblank it may not
+	 * re-send 0x51 after panel sleep-in/reset, leaving wake
+	 * black with video running. Duplicate write is harmless. */
+	if (panel->backlight)
+		backlight_update_status(panel->backlight);
 	return 0;
 }
 
@@ -624,9 +631,15 @@ static int ili7807s_bl_update_status(struct backlight_device *bl)
 	return ret;
 }
 
+static int ili7807s_bl_get_brightness(struct backlight_device *bl)
+{
+	return bl->props.brightness;
+}
+
 static const struct backlight_ops ili7807s_bl_ops = {
 	.options = BL_CORE_SUSPENDRESUME,
 	.update_status = ili7807s_bl_update_status,
+	.get_brightness = ili7807s_bl_get_brightness,
 };
 
 static struct backlight_device *
@@ -634,7 +647,10 @@ ili7807s_create_backlight(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
 	const struct backlight_properties props = {
-		.type = BACKLIGHT_RAW,
+		/* M5.50: PLATFORM, not RAW - powerdevil/logind
+		 * brightness (Plasma slider) prefers platform/
+		 * firmware backlights and can ignore RAW. */
+		.type = BACKLIGHT_PLATFORM,
 		.brightness = 1801,
 		.max_brightness = 3320, /* normal max, panel dtsi:308-313;
 					 * HBM range needs remap table, absent */

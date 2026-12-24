@@ -27,6 +27,8 @@ if [ ! -f /etc/oscaro-gpu-ok ]; then
   echo "OSCARO M5.40 GPU absent, pixman fallback, render node blocked"
   export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
 fi
+# M5.50 status-bar padding: gmobile cutout for punch-hole camera
+export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=$HOME/.local/share/gmobile/display-panels
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
 dbus-run-session -- /usr/bin/phoc -v -S -C /usr/share/phosh/phoc.ini -E /usr/local/sbin/oscaro-phosh-session
@@ -116,6 +118,92 @@ RestartSec=5
 EOP
 mkdir -p "$R/etc/environment.d"; printf 'GLYCIN_DISABLE_SANDBOX=i-know-the-risks\n' > "$R/etc/environment.d/oscaro-glycin.conf"
 printf '[Manager]\nRuntimeWatchdogSec=0\nRebootWatchdogSec=0\n' > "$R/etc/systemd/system.conf.d/oscaro.conf"
+# M5.50 BT/power/brightness/status-bar padding (userspace).
+# bluez/powerdevil were dropped by --no-install-recommends
+# (install script now names them); enable BT service, give
+# kali video/bluetooth/input/render groups + backlight udev
+# write (slider), Plasma Mobile device preset + phosh
+# gmobile cutout so status bar ducks punch-hole camera.
+# Cutout exact Lineage overlay: circle centre 99,68.5 r34,
+# bounding rect 164x123 @left, status bar 123px portrait.
+mkdir -p "$R/etc/udev/rules.d" "$R/etc/xdg" \
+  "$R/usr/share/plasma-mobile-device-presets" \
+  "$R/home/kali/.config/plasma-mobile" \
+  "$R/home/kali/.local/share/gmobile/display-panels" \
+  "$R/etc/systemd/system/multi-user.target.wants"
+ln -sf /lib/systemd/system/bluetooth.service \
+  "$R/etc/systemd/system/multi-user.target.wants/bluetooth.service" 2>/dev/null
+printf 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%%k/brightness"\n' \
+  > "$R/etc/udev/rules.d/99-oscaro-backlight.rules"
+for g in video bluetooth input render; do
+  grep -q "^$g:" "$R/etc/group" 2>/dev/null || continue
+  grep -q "^$g:.*kali" "$R/etc/group" || \
+    sed -i "s/^$g:\([^:]*:[^:]*:\)\(.*\)/$g:\1\2,kali/" "$R/etc/group"
+  sed -i "s/^$g:\([^:]*:[^:]*:\),kali/$g:\1kali/" "$R/etc/group"
+done
+cat > "$R/usr/share/plasma-mobile-device-presets/oneplus,nord-ce2-lite.conf" <<'EOPRESET'
+[Panels][Top]
+statusBarHeight=123
+leftPadding=164
+rightPadding=24
+EOPRESET
+for f in "$R/etc/xdg/plasmamobilerc" \
+         "$R/home/kali/.config/plasmamobilerc" \
+         "$R/home/kali/.config/plasma-mobile/plasmamobilerc"; do
+  cat > "$f" <<'EOPMRC'
+[Device]
+device=oneplus,nord-ce2-lite
+[Panels][WhenOnTop]
+statusBarHeight=123
+statusBarLeftPadding=164
+statusBarRightPadding=24
+EOPMRC
+done
+cat > "$R/home/kali/.local/share/gmobile/display-panels/oneplus,nord-ce2-lite.json" <<'EOGM'
+{"name":"OnePlus Nord CE 2 Lite","x-res":1080,"y-res":2412,"width":68,"height":153,"corner-radii":[97,97,97,97],"cutouts":[{"name":"camera","path":"M 65,68.5 A 34,34 0 1,0 133,68.5 A 34,34 0 1,0 65,68.5 Z"}]}
+EOGM
+# Power button: turn screen off (64), never suspend (wake
+# unproven). Only seed if absent, keep user changes.
+if [ ! -f "$R/home/kali/.config/powerdevilrc" ]; then
+  cat > "$R/home/kali/.config/powerdevilrc" <<'EOPD'
+[AC][HandleButtonEvents]
+powerButtonAction=64
+[Battery][HandleButtonEvents]
+powerButtonAction=64
+[LowBattery][HandleButtonEvents]
+powerButtonAction=64
+[AC][SuspendAndShutdown]
+PowerButtonAction=64
+AutoSuspendAction=0
+[Battery][SuspendAndShutdown]
+PowerButtonAction=64
+AutoSuspendAction=0
+[LowBattery][SuspendAndShutdown]
+PowerButtonAction=64
+AutoSuspendAction=0
+EOPD
+fi
+chown -R 1000:1000 "$R/home/kali/.config" "$R/home/kali/.local" 2>/dev/null
+cat > "$R/usr/local/sbin/oscaro-bt" <<'EOBT'
+#!/bin/sh
+# oscaro-bt: unblock + power on + show (root)
+rfkill unblock bluetooth 2>/dev/null
+systemctl start bluetooth.service 2>/dev/null
+ls /sys/class/bluetooth/; hciconfig -a 2>/dev/null || bluetoothctl show
+bluetoothctl power on; bluetoothctl scan on
+EOBT
+cat > "$R/usr/local/sbin/oscaro-brightness" <<'EOBL'
+#!/bin/sh
+# oscaro-brightness [0-100]  (no arg: show)
+for b in /sys/class/backlight/*; do
+  [ -e "$b/max_brightness" ] || continue
+  max=$(cat "$b/max_brightness"); cur=$(cat "$b/brightness")
+  echo "$b cur=$cur max=$max $((cur*100/max))%"
+  [ -n "$1" ] && echo $((max*$1/100)) > "$b/brightness" && echo "set $1%"
+done
+EOBL
+chmod 755 "$R/usr/local/sbin/oscaro-bt" "$R/usr/local/sbin/oscaro-brightness"
+echo "M5.50 userspace: bt/backlight/plasma-preset/gmobile written"
 # M5.33 logind parity with initramfs/init (M5.15): power key must
 # not suspend (phosh locks, wake unproven); ignore idle too.
 mkdir -p "$R/etc/systemd/logind.conf.d"

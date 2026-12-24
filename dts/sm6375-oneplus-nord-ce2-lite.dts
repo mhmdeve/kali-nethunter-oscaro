@@ -213,8 +213,15 @@
 		compatible = "qcom,rpm-pm6125-regulators";
 
 		pm6125_s5: s5 {
-			regulator-min-microvolt = <382000>;
-			regulator-max-microvolt = <1120000>;
+			/* M5.50: WCN3990 BT/WiFi SMPS, downstream
+			 * blair bt-vdd-smps S5A config 984000 exact.
+			 * Mainline hci_qca/ath10k have no smps supply
+			 * consumer, so unused-regulator cleanup turned
+			 * it off and BT core never powered (no hci0). */
+			regulator-min-microvolt = <984000>;
+			regulator-max-microvolt = <984000>;
+			regulator-always-on;
+			regulator-boot-on;
 		};
 		pm6125_s6: s6 {
 			regulator-min-microvolt = <320000>;
@@ -753,8 +760,13 @@
  * Bluetooth WCN3990: stock hsuart0 = qupv3_se1_4uart@4a84000,
  * pins gpio61-64 qup01 = mainline uart1 pinctrl exactly.
  * Supplies from downstream bt_wcn3990: io=L9A, xtal=L16A,
- * core/RFA=L2A, pa/CH0=L23A. bt-sw-ctrl gpio69 has no mainline
- * binding use; hci_qca enable-gpios is optional, omitted.
+ * core/RFA=L2A, pa/CH0=L23A, smps=S5A (always-on above).
+ * M5.50: gpio69 is bt-sw-ctrl, a chip OUTPUT the SoC only
+ * reads (downstream btpower.c gpio_direction_input, checks
+ * asserted after power-on). It was wired as enable-gpios,
+ * so hci_qca drove it OUT_LOW at probe and held SW_CTRL
+ * down. Correct mainline name is swctrl-gpios (input);
+ * WCN3990 has no BT_EN gpio, power is regulators only.
  * BT firmware qca/crbtfw*.tlv + crnv*.bin (linux-firmware).
  * GPU/GMU/dispcc stay disabled (M2.1 proven display path).
  */
@@ -775,7 +787,7 @@
 		compatible = "qcom,wcn3990-bt";
 		/* downstream blair.dtsi bt_wcn3990: bt-sw-ctrl-gpio tlmm69,
 		 * io=L9A xtal=L16A core/RFA=L2A pa/CH0=L23A (+CH1=L21A icnss) */
-		enable-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		swctrl-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
 		vddio-supply = <&pm6125_l9>;
 		vddxo-supply = <&pm6125_l16>;
 		vddrf-supply = <&pm6125_l2>;

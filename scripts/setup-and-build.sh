@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.49"
+VER="${KVER}-oscaro-m5.50"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -515,11 +515,26 @@ if grep -q "SM6375_VDDGX>, <&rpmpd SM6375_VDDCX" "$KDTS"; then
 if grep -qE "required-opps = <&rpmpd_opp_[a-z_]+>, <&rpmpd_opp_" "$KDTS"; then
   echo "ERROR M5.49 duplicated required-opps present in DTS" >&2; exit 1; fi
 echo "M5.49 GPU single VDDGX vote OK"
+# M5.50 BT: gpio69 SW_CTRL is chip output/input to SoC
+# (downstream btpower.c), never enable-gpios OUT_LOW; S5A
+# SMPS 984mV always-on (no mainline consumer).
+grep -q "swctrl-gpios = <&tlmm 69" "$KDTS" || {
+  echo "ERROR M5.50 BT swctrl-gpios missing in DTS" >&2; exit 1; }
+if grep -q "enable-gpios = <&tlmm 69" "$KDTS"; then
+  echo "ERROR M5.50 BT gpio69 still enable-gpios (SW_CTRL held low)" >&2; exit 1; fi
+grep -A6 "pm6125_s5: s5" "$KDTS" | grep -q "regulator-always-on" || {
+  echo "ERROR M5.50 S5A BT SMPS not always-on in DTS" >&2; exit 1; }
+echo "M5.50 BT swctrl+S5A OK"
+grep -q "BACKLIGHT_PLATFORM" "$REPO/patches/m5/panel-ilitek-ili7807s.c" || {
+  echo "ERROR M5.50 panel backlight not PLATFORM" >&2; exit 1; }
+grep -q "powerdevil bluez rfkill" "$REPO/scripts/install-kde-plasma.sh" || {
+  echo "ERROR M5.50 install script missing powerdevil/bluez" >&2; exit 1; }
+echo "M5.50 brightness/powerdevil OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.49.config)"
+log "Configuring kernel (oscaro-m5.50.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -730,7 +745,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.49.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
