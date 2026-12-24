@@ -65,7 +65,7 @@ protocol-level items are marked unknown, not guessed.
   inner 139264 B, NVT end flag, bin checksum verified.
   `scripts/extract-touch-fw.py` strips/verifies at build, blob
   never committed. Upload: bin-header partitions (ILM SRAM 0,
-  DLM SRAM 0x27040, info sections), 256 B chunks, HW CRC banks
+  DLM SRAM 0x27040, info sections), 512 B chunks, HW CRC banks
   (ILM/DLM des/len/golden 0x3F1xx), BLD CRC enable 0x3F30E bit7,
   fw-crc cmd 0xAE, boot-ready 0x3F10D, reset-state poll, fw-info.
   Panel follower re-uploads on wake; unprepare = sleep cmd 0x11
@@ -74,7 +74,8 @@ protocol-level items are marked unknown, not guessed.
   10x6 B records at offset 1: id=byte>>3 -1, state byte&7 in
   {1,2}; normal x=(b1<<4)|(b3>>4) y=(b2<<4)|(b3&0xF) w=b4
   p=b5 (+hi bytes 63/64 for fingers 0/1, cap 1000); high-reso
-  (fw_eventbuf_prot 0xF1) x/y be16, w=b5. Display pixels direct.
+  (fw_eventbuf_prot 0xF1) x/y be16 panel coords 4320x9648 scaled
+  to display; normal protocol assumed display pixels.
   WDT pattern 0xFD/0xFE x6 -> reload; ESD 0x77 x6 -> ignore.
 - Unproven until Hamza tests: chip-id answer, CRC/reset-state,
   fw-info, orientation, wake re-upload. Debug:

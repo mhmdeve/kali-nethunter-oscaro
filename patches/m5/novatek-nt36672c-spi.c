@@ -67,7 +67,7 @@
 #define NVT_POINT_DATA_LEN	78
 #define NVT_POINT_CSUM_LEN	65
 #define NVT_EVENTBUF_HIGH_RESO	0xF1
-#define NVT_SPI_XFER_LEN	256	/* SPI_TANSFER_LENGTH */
+#define NVT_SPI_XFER_LEN	512	/* util SPI_TANSFER_LEN, Write_Partition chunk */
 
 #define NVT_SWRST_ADDR		0x03F0FE
 #define NVT_ENG_RST_ADDR	0x7FFF80
@@ -639,8 +639,11 @@ static void nvt_report(struct nt36672c *ts)
 		if (state != 0x01 && state != 0x02)
 			continue;
 		if (ts->high_reso) {
-			x = (buf[pos + 1] << 8) | buf[pos + 2];
-			y = (buf[pos + 3] << 8) | buf[pos + 4];
+			/* panel coords 4320x9648, scale to display */
+			x = (((buf[pos + 1] << 8) | buf[pos + 2]) *
+			     NVT_DISPLAY_X) / 4320;
+			y = (((buf[pos + 3] << 8) | buf[pos + 4]) *
+			     NVT_DISPLAY_Y) / 9648;
 			w = buf[pos + 5] ? : 1;
 			p = w;
 		} else {
