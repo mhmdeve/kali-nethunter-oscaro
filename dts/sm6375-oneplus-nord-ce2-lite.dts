@@ -430,8 +430,10 @@
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		/* Downstream cs-gpio bookkeeping (display
-		 * LCD_CTL_CS), requested ASIS by the driver.
-		 * NOT cs-gpios: GENI hardware CS0 drives gpio57. */
+		 * LCD_CTL_CS) only; driver must NOT request it:
+		 * gpio57 is muxed qup02, GENI hardware CS0 drives
+		 * it, mainline GPIO request fails -EINVAL (M5.25).
+		 * NOT cs-gpios. */
 		cs-gpio = <&tlmm 57 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active>;

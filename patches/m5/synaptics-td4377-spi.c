@@ -83,9 +83,14 @@
  * upload work pulses reset itself; IRQ stays disabled during HDL
  * and is enabled only after hdl_done (downstream enable_irq in
  * syna_tcm_hdl_done), which also prevents the level-low storm.
- * cs-gpio is requested ASIS like downstream (common:1733-1741);
- * GENI hardware CS0 (reg 0, gpio57 qup02) drives the pad, the
- * cs-gpio prop is display bookkeeping, never spi cs-gpios.
+ * cs-gpio (tlmm57) is NOT requested: downstream parses it
+ * (common:1733-1741) only as display LCD_CTL_CS bookkeeping,
+ * while GENI hardware CS0 (reg 0, gpio57 muxed qup02 in
+ * qupv3_se2_spi_active, overlay-common:428-441) drives the pad.
+ * Mainline pinctrl rejects a GPIO request on a pin already
+ * muxed to qup02 (-EINVAL, proven M5.25 probe failure), and
+ * requesting it would fight the hardware CS. The DTS prop is
+ * kept for downstream parity; never spi cs-gpios.
  */
 
 #include <linux/crc32.h>
@@ -149,7 +154,6 @@ struct td4377 {
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *irq_gpio;
-	struct gpio_desc *cs_gpio;
 	struct regulator *vcc_1v8;
 	struct drm_panel_follower follower;
 	struct dentry *debugfs;
@@ -1049,13 +1053,11 @@ static int td_status_show(struct seq_file *s, void *unused)
 		   (ts->fw_status >> 3) & 0xf, ts->app_status,
 		   ts->max_write, ts->max_report_cfg, ts->last_code);
 	seq_printf(s,
-		   "irq_asserted=%d irq_physical=%d reset_logical=%d reset_physical=%d cs_physical=%d\n",
+		   "irq_asserted=%d irq_physical=%d reset_logical=%d reset_physical=%d\n",
 		   gpiod_get_value_cansleep(ts->irq_gpio),
 		   gpiod_get_raw_value_cansleep(ts->irq_gpio),
 		   gpiod_get_value_cansleep(ts->reset_gpio),
-		   gpiod_get_raw_value_cansleep(ts->reset_gpio),
-		   ts->cs_gpio ?
-			gpiod_get_raw_value_cansleep(ts->cs_gpio) : -1);
+		   gpiod_get_raw_value_cansleep(ts->reset_gpio));
 	seq_printf(s, "last_msg: %*ph\n", (int)ts->last_len, ts->last_msg);
 	return 0;
 }
@@ -1091,10 +1093,12 @@ static int td_probe(struct spi_device *spi)
 	if (IS_ERR(ts->irq_gpio))
 		return dev_err_probe(dev, PTR_ERR(ts->irq_gpio),
 				     "irq gpio\n");
-	ts->cs_gpio = devm_gpiod_get_optional(dev, "cs", GPIOD_ASIS);
-	if (IS_ERR(ts->cs_gpio))
-		return dev_err_probe(dev, PTR_ERR(ts->cs_gpio),
-				     "cs gpio\n");
+	/*
+	 * No cs gpio request: cs-gpio tlmm57 is display LCD_CTL_CS
+	 * bookkeeping downstream; GENI hardware CS0 drives gpio57
+	 * (muxed qup02), and mainline rejects requesting it as a
+	 * GPIO (-EINVAL on M5.25). See header comment.
+	 */
 
 	/* init_power_control, common:2384-2443 */
 	ts->vcc_1v8 = devm_regulator_get_optional(dev, "vcc_1v8");
