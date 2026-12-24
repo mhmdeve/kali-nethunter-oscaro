@@ -1,0 +1,81 @@
+# KDE Plasma Mobile on Oscar o — complete guide
+
+Phosh is the default session. KDE Plasma Mobile is an option
+(M5.35+); both use the same kernel, touch, display and GPU.
+
+## 1. Build + flash (PC)
+
+```bash
+git pull
+bash scripts/build-and-flash.sh
+```
+
+Boot once into Phosh and confirm touch/display/GPU first
+(see README-TEST-M5.35.md). Plasma needs the GPU
+(freedreno/Adreno 619) for usable performance; do not judge
+Plasma on llvmpipe software rendering.
+
+## 2. Install Plasma (phone, as root, Wi-Fi up)
+
+Copy `scripts/install-kde-plasma.sh` to the phone (or paste
+its commands), then:
+
+```bash
+bash install-kde-plasma.sh
+```
+
+It installs `plasma-mobile plasma-workspace-wayland
+kwin-wayland plasma-nm plasma-pa xwayland maliit-keyboard`
+from Kali (kali.download mirror + apt sandbox workaround
+already proven on device), falling back to the core Plasma
+Wayland set if `plasma-mobile` is unavailable. Entry point
+is `startplasmamobile` (Plasma Mobile session), falling back
+to `startplasma-wayland` (desktop shell).
+
+## 3. Switch session (phone, as root)
+
+```bash
+oscaro-session plasma   # KDE Plasma Mobile
+oscaro-session phosh    # back to Phosh
+oscaro-session status   # current selection
+```
+
+Selection is stored in `/etc/oscaro-session` and survives
+reboot. The GUI service (`phosh.service`, kept name) runs
+`/usr/local/sbin/oscaro-session-launcher`, which execs
+`/usr/local/sbin/oscaro-plasma-session` or
+`/usr/local/sbin/oscaro-phosh-debug`. Init rewrites all
+three scripts every boot; if Plasma is selected but not
+installed, it falls back to Phosh instead of a black screen.
+
+Plasma session environment (in `oscaro-plasma-session`):
+`LIBSEAT_BACKEND=seatd`, `QT_QPA_PLATFORM=wayland`,
+`PLASMA_PLATFORM=phone:handset`,
+`PLASMA_DEFAULT_SHELL=org.kde.plasma.mobileshell`,
+log at `/var/log/oscaro-plasma.log`.
+
+## 4. First Plasma boot checklist
+
+1. Lockscreen/home appears, touch + slide works.
+2. On-screen keyboard (maliit) appears in a text field.
+3. Wi-Fi via Plasma NM applet; `ip link` shows `wlan0`.
+4. Power lock -> wake; volume keys.
+5. Scroll app list: flicker boxes gone with GPU?
+6. Log if anything fails:
+   `tail -n 80 /var/log/oscaro-plasma.log`
+   `dmesg | grep -iE "adreno|zap|ath10k|ili7807s|pll|dsi_err"`
+
+## 5. Troubleshooting
+
+- Black screen after switch: ssh/serial in,
+  `oscaro-session phosh`, check plasma log. Service
+  restarts automatically (Restart=always).
+- Plasma desktop shell instead of mobile shell:
+  `startplasmamobile` missing -> reinstall plasma-mobile.
+- Slow/flicker: GPU not bound; check
+  `ls /dev/dri`, zap firmware, phoc/plasma log renderer.
+- No Wi-Fi in either session: see README-TEST-M5.35 WiFi
+  capture (ath10k/modem/pd-mapper), not a Plasma fault.
+
+Unproven until device test: Plasma Mobile boot, maliit
+keyboard, power wake under KWin, Plasma NM Wi-Fi.

@@ -632,7 +632,7 @@
 		nvmem-cells = <&gpu_speed_bin>;
 		nvmem-cell-names = "speed_bin";
 		#cooling-cells = <2>;
-		status = "disabled"; /* M5.8: zap missing, phoc pixman KMS-only, no render node */
+		status = "okay"; /* M5.35 GPU on: zap a615_zap.* extracted from vendor by init, sqe a630_sqe.fw in initramfs+rootfs */
 
 		gpu_zap_shader: zap-shader {
 			memory-region = <&pil_gpu_micro_code_mem>;
@@ -644,22 +644,27 @@
 			opp-266000000 {
 				opp-hz = /bits/ 64 <266000000>;
 				required-opps = <&rpmpd_opp_low_svs>;
-				opp-supported-hw = <0x7>;
+				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-390000000 {
 				opp-hz = /bits/ 64 <390000000>;
 				required-opps = <&rpmpd_opp_svs>;
-				opp-supported-hw = <0x7>;
+				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-490000000 {
 				opp-hz = /bits/ 64 <490000000>;
 				required-opps = <&rpmpd_opp_svs_plus>;
-				opp-supported-hw = <0x7>;
+				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
 			};
 			opp-650000000 {
 				opp-hz = /bits/ 64 <650000000>;
 				required-opps = <&rpmpd_opp_nom>;
-				opp-supported-hw = <0x7>;
+				opp-supported-hw = <0xf>; /* M5.35 incl bin148 */
+			};
+			opp-700000000 {
+				opp-hz = /bits/ 64 <700000000>;
+				required-opps = <&rpmpd_opp_nom_plus>;
+				opp-supported-hw = <0xf>; /* blair bin148 max 700 NOM_L1 */
 			};
 			opp-770000000 {
 				opp-hz = /bits/ 64 <770000000>;
@@ -686,7 +691,7 @@
 		power-domains = <&gpucc GPU_CX_GDSC>,
 				<&gpucc GPU_GX_GDSC>;
 		power-domain-names = "cx", "gx";
-		status = "disabled"; /* M5.8 with gpu */
+		status = "okay"; /* M5.35 with gpu (GMU-less wrapper) */
 	};
 
 	/* Display clocks: stock dispcc@5f00000, mainline dispcc-sm6375

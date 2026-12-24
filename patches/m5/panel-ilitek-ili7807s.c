@@ -490,7 +490,6 @@ err_vddio:
 
 static int ili7807s_panel_enable(struct drm_panel *panel)
 {
-	int ret;
 
 	/* oplus,mdss-dsi-pre-bl-delay-ms = <30> (panel dtsi:302-303) */
 	msleep(30);
@@ -502,25 +501,24 @@ static int ili7807s_panel_enable(struct drm_panel *panel)
 	 * wake black with video running: restore the downstream
 	 * default 1801. Log brightness + ret either way.
 	 */
-	if (panel->backlight &&
-	    !backlight_get_brightness(panel->backlight)) {
+	/* M5.35: check props directly - backlight_get_brightness()
+	 * returns 0 while blank, so M5.33 check always fired and
+	 * overwrote user brightness. Core drm_panel_enable()
+	 * calls backlight_enable() itself; do not duplicate. */
+	if (panel->backlight && !panel->backlight->props.brightness) {
 		pr_info("ili7807s: enable brightness 0, restoring 1801\n");
 		panel->backlight->props.brightness = 1801;
 	}
-	ret = backlight_enable(panel->backlight);
-	pr_info("ili7807s: enable backlight brightness=%d ret=%d\n",
-		panel->backlight ?
-			backlight_get_brightness(panel->backlight) : -1,
-		ret);
-	return ret;
+	pr_info("ili7807s: enable brightness=%d (core enables backlight)\n",
+		panel->backlight ? panel->backlight->props.brightness : -1);
+	return 0;
 }
 
 static int ili7807s_panel_disable(struct drm_panel *panel)
 {
-	int ret = backlight_disable(panel->backlight);
-
-	pr_info("ili7807s: disable backlight ret=%d\n", ret);
-	return ret;
+	/* M5.35: core drm_panel_disable() disables backlight. */
+	pr_info("ili7807s: disable (core disables backlight)\n");
+	return 0;
 }
 
 static int ili7807s_panel_unprepare(struct drm_panel *panel)
@@ -529,8 +527,7 @@ static int ili7807s_panel_unprepare(struct drm_panel *panel)
 	struct ili7807s_panel *pinfo = to_ili7807s_panel(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = pinfo->dsi };
 
-	backlight_disable(panel->backlight);
-
+	/* M5.35: no backlight_disable here (core already did). */
 	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 	ili7807s_off_cmds(&ctx);
 	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
@@ -622,6 +619,8 @@ static int ili7807s_bl_update_status(struct backlight_device *bl)
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	pr_info("ili7807s: bl write brightness=%u power=%d state=%d ret=%d\n",
+		brightness, bl->props.power, bl->props.state, ret);
 	return ret;
 }
 

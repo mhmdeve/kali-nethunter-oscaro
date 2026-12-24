@@ -18,7 +18,7 @@ echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
 ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
-export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WLR_DEBUG=1 G_MESSAGES_DEBUG=all
+export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
 dbus-run-session -- /usr/bin/phoc -v -S -C /usr/share/phosh/phoc.ini -E /usr/local/sbin/oscaro-phosh-session
@@ -37,6 +37,52 @@ exec /usr/libexec/phosh
 EOS
 chmod 755 "$R/usr/local/sbin/oscaro-phosh-debug" "$R/usr/local/sbin/oscaro-phosh-session"
 sh -n "$R/usr/local/sbin/oscaro-phosh-debug"; sh -n "$R/usr/local/sbin/oscaro-phosh-session"
+      # M5.35 KDE Plasma Mobile option: launcher + plasma + switch.
+      # Default phosh; /etc/oscaro-session selects phosh|plasma.
+      cat > "$R/usr/local/sbin/oscaro-plasma-session" <<'EOK'
+#!/bin/sh
+exec >>/var/log/oscaro-plasma.log 2>&1
+echo "=== plasma start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
+export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE DESKTOP_SESSION=plasma
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+export LIBSEAT_BACKEND=seatd QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=KDE
+export PLASMA_PLATFORM=phone:handset PLASMA_DEFAULT_SHELL=org.kde.plasma.mobileshell
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
+# GPU: freedreno hardware (M5.35); no LIBGL_ALWAYS_SOFTWARE.
+if command -v startplasmamobile >/dev/null 2>&1; then
+  exec dbus-run-session -- startplasmamobile
+elif command -v startplasma-wayland >/dev/null 2>&1; then
+  exec dbus-run-session -- startplasma-wayland
+else
+  echo "ERROR Plasma not installed: run install-kde-plasma.sh, falling back to phosh"
+  exec /usr/local/sbin/oscaro-phosh-debug
+fi
+EOK
+      cat > "$R/usr/local/sbin/oscaro-session-launcher" <<'EOL2'
+#!/bin/sh
+SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
+case "$SEL" in
+  plasma|kde) exec /usr/local/sbin/oscaro-plasma-session ;;
+  *) exec /usr/local/sbin/oscaro-phosh-debug ;;
+esac
+EOL2
+      cat > "$R/usr/local/sbin/oscaro-session" <<'EOS2'
+#!/bin/sh
+# oscaro-session phosh|plasma|status  (root to switch)
+case "${1:-status}" in
+  phosh|plasma)
+    [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+    echo "$1" > /etc/oscaro-session; sync
+    echo "session=$1, restarting GUI service"
+    systemctl restart phosh.service ;;
+  status) cat /etc/oscaro-session 2>/dev/null || echo phosh ;;
+  *) echo "usage: oscaro-session phosh|plasma|status" >&2; exit 2 ;;
+esac
+EOS2
+      chmod 755 "$R/usr/local/sbin/oscaro-plasma-session" "$R/usr/local/sbin/oscaro-session-launcher" "$R/usr/local/sbin/oscaro-session"
+      [ -f "$R/etc/oscaro-session" ] || echo phosh > "$R/etc/oscaro-session"
+      sh -n "$R/usr/local/sbin/oscaro-plasma-session" && sh -n "$R/usr/local/sbin/oscaro-session-launcher" && sh -n "$R/usr/local/sbin/oscaro-session" && echo "kde session scripts sh -n OK"
 cat > "$R/etc/systemd/system/phosh.service.d/oscaro.conf" <<'EOP'
 [Unit]
 After=seatd.service systemd-user-sessions.service
@@ -46,7 +92,7 @@ StartLimitBurst=3
 [Service]
 User=kali
 ExecStart=
-ExecStart=/usr/local/sbin/oscaro-phosh-debug
+ExecStart=/usr/local/sbin/oscaro-session-launcher
 ExecStartPost=
 TTYPath=/dev/tty7
 TTYReset=no

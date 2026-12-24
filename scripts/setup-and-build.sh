@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.34"
+VER="${KVER}-oscaro-m5.35"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -309,6 +309,99 @@ else:
 PYEOF6
 grep -q "M5.33 host_enable" "$K/drivers/gpu/drm/msm/dsi/dsi_host.c" || {
   echo "ERROR dsi_host M5.33 host_enable instrumentation missing" >&2; exit 1; }
+# M5.35 GPU: catalog speed-bin 148 (blair max 700MHz) missing
+# upstream; unknown fuse -> supp_hw=BIT(0) -> 900MHz allowed on
+# 700MHz silicon. Add {148,3}; DTS OPP masks match (0xf/0x7/0x3).
+# Also assert GMU-less wrapper funcs (kernel patch hunk) present.
+python3 - "$K/drivers/gpu/drm/msm/adreno/a6xx_catalog.c" <<'PYEOF7'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("\t\t.speedbins = ADRENO_SPEEDBINS(\n"
+       "\t\t\t{ 0,   0 },\n"
+       "\t\t\t{ 190, 1 },\n"
+       "\t\t\t{ 177, 2 },\n"
+       "\t\t),\n"
+       "\t}, {\n"
+       "\t\t.chip_ids = ADRENO_CHIP_IDS(0x06010900),")
+new = ("\t\t.speedbins = ADRENO_SPEEDBINS(\n"
+       "\t\t\t{ 0,   0 },\n"
+       "\t\t\t{ 190, 1 },\n"
+       "\t\t\t{ 177, 2 },\n"
+       "\t\t\t{ 148, 3 }, /* M5.35 blair bin148 max 700MHz */\n"
+       "\t\t),\n"
+       "\t}, {\n"
+       "\t\t.chip_ids = ADRENO_CHIP_IDS(0x06010900),")
+if "M5.35 blair bin148" in s:
+    print("a6xx_catalog speed-bin 148 already present")
+elif old in s:
+    open(p, "w").write(s.replace(old, new, 1))
+    print("a6xx_catalog speed-bin 148 added (M5.35)")
+else:
+    sys.exit("ERROR a6xx_catalog sm6375 speedbins not recognised")
+PYEOF7
+grep -q "M5.35 blair bin148" "$K/drivers/gpu/drm/msm/adreno/a6xx_catalog.c" || {
+  echo "ERROR a6xx_catalog speed-bin 148 missing" >&2; exit 1; }
+grep -q "a6xx_gmuwrapper_funcs" "$K/drivers/gpu/drm/msm/adreno/a6xx_catalog.c" || {
+  echo "ERROR a6xx_catalog gmuwrapper funcs missing (zap/GPU)" >&2; exit 1; }
+echo "a6xx_catalog M5.35 GPU assert OK"
+# M5.35 WAKE symmetry: host_enable moved to bridge .enable
+# (M5.28) but host_disable stayed in post_disable, which runs
+# AFTER panel unprepare (prepare_prev_first reversal) - panel
+# off-cmds 0x28/0x10 were sent with VID_MODE_EN still set,
+# against dsi_host.c "reset to disable video engine so that
+# we can send off cmd". Add bridge .disable (runs before
+# encoder disable + panel unprepare): VID off + reset first.
+# post_disable host_disable kept (idempotent) for now.
+python3 - "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" <<'PYEOF8'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "dsi_mgr_bridge_disable" in s:
+    print("dsi_manager bridge .disable already present")
+else:
+    fn = ("/* Oscar o M5.35: symmetric host disable in bridge .disable, */\n"
+          "/* before panel unprepare sends off-cmds. */\n"
+          "static void dsi_mgr_bridge_disable(struct drm_bridge *bridge)\n"
+          "{\n"
+          "\tint id = dsi_mgr_bridge_get_id(bridge);\n"
+          "\tstruct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);\n"
+          "\tstruct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);\n"
+          "\tstruct mipi_dsi_host *host = msm_dsi->host;\n"
+          "\tbool is_bonded_dsi = IS_BONDED_DSI();\n"
+          "\tint ret;\n"
+          "\n"
+          "\tif (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))\n"
+          "\t\treturn;\n"
+          "\n"
+          "\tret = msm_dsi_host_disable(host);\n"
+          "\tpr_info(\"oscaro M5.35 bridge disable host_disable ret=%d\\n\", ret);\n"
+          "\tif (is_bonded_dsi && msm_dsi1) {\n"
+          "\t\tret = msm_dsi_host_disable(msm_dsi1->host);\n"
+          "\t\tpr_info(\"oscaro M5.35 bridge disable host1_disable ret=%d\\n\", ret);\n"
+          "\t}\n"
+          "}\n"
+          "\n")
+    anchor = "static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge)\n"
+    if s.count(anchor) != 1:
+        sys.exit("ERROR dsi_manager post_disable not recognised")
+    s = s.replace(anchor, fn + anchor, 1)
+    old = "\t.enable = dsi_mgr_bridge_enable,\n"
+    if s.count(old) != 1:
+        sys.exit("ERROR dsi_manager bridge funcs not recognised")
+    s = s.replace(old, old + "\t.disable = dsi_mgr_bridge_disable,\n", 1)
+    open(p, "w").write(s)
+    print("dsi_manager bridge .disable host_disable added (M5.35)")
+PYEOF8
+grep -q "dsi_mgr_bridge_disable" "$K/drivers/gpu/drm/msm/dsi/dsi_manager.c" || {
+  echo "ERROR dsi_manager M5.35 bridge disable missing" >&2; exit 1; }
+echo "dsi_manager M5.35 wake symmetry assert OK"
+# M5.35 WiFi: wlan0 missing / ath10k no probe. Assert the whole
+# chain in incremental trees: pd-mapper sm6375 domains (wlan_pd
+# servreg), ath10k_snoc + Q6V5_MSS built-in (initramfs no modules).
+grep -q 'qcom,sm6375.*sm6350_domains' "$K/drivers/soc/qcom/qcom_pd_mapper.c" || {
+  echo "ERROR qcom_pd_mapper sm6375 domains missing (wlan_pd)" >&2; exit 1; }
+echo "qcom_pd_mapper sm6375 assert OK (WiFi wlan_pd)"
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 # M5.27: fitted touch is ILI7807S (tp_judge_ic_match substring
@@ -377,7 +470,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.34.config)"
+log "Configuring kernel (oscaro-m5.35.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
