@@ -411,27 +411,28 @@
 	 * also read 0x00, so CS was not the root cause. */
 	pinctrl-names = "default";
 	pinctrl-0 = <&ts_spi_active>;
-	/* M5.19: fitted touch IC is Novatek NT36672C, not Ilitek.
-	 * Device cmdline: oplus_bsp_tp_custom...:tp_nt36672c_tm.
-	 * Ilitek ICE dummy read 0 + periodic IRQ, no reports.
-	 * Downstream novatek node (colombo overlay-common, tp_type=7
-	 * TM): compatible novatek,nf_nt36672c, reg 0, 15MHz, irq
-	 * gpio22, reset gpio21 -- same wiring as 21707 overlay. */
+	/* Oscar overlay-common synaptics@0 exact (:555-614):
+	 * compatible synaptics,td4377, reg 0, 9.6 MHz,
+	 * reset-gpio tlmm21 flags 0, interrupts <22 0>,
+	 * irq-gpio tlmm22 flags 0x2008 (irq_flags_cover =
+	 * IRQF_ONESHOT|IRQF_TRIGGER_LOW in syna probe, not a
+	 * gpio polarity), cs-gpio tlmm57 flags 0, panel-coords
+	 * 4320x9648, display-coords 1080x2412, AB258_DS_TD01.
+	 * Mainline adaptation: irq/reset gpios are ACTIVE_LOW
+	 * so logical 1 = physical low (ATTN asserted / reset
+	 * asserted), matching downstream raw gpio_set_value
+	 * false=assert, true=release in syna_hw_reset. */
 	touchscreen@0 {
 		compatible = "synaptics,td4377";
 		reg = <0>;
-		spi-max-frequency = <9600000>; /* M5.20: was 15MHz, chip-id read 0 */
-		/* M5.15 IRQ0 fix: overlay interrupts=<22 0x0> irq-gpio=<&tlmm 22
-		 * 0x2002> (:624-625) + ts_int_active pinctrl gpio22 input
-		 * bias-disable drive8 (:232-244) was missing in DTS, so pin
-		 * stayed in ABL mux/bias state and no IRQ fired. Add exact
-		 * pinctrl + irq-gpios + wakeup-source. */
-		interrupts-extended = <&tlmm 22 IRQ_TYPE_LEVEL_LOW>; /* synaptics irq-gpio flags 0x2008 */
+		spi-max-frequency = <9600000>;
+		interrupts-extended = <&tlmm 22 IRQ_TYPE_LEVEL_LOW>;
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
-		/* Reset physical active-low: overlay poweron pinctrl
-		 * output-low = held in reset until driver releases;
-		 * downstream nvt power_control drives gpio21 high. */
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
+		/* Downstream cs-gpio bookkeeping (display
+		 * LCD_CTL_CS), requested ASIS by the driver.
+		 * NOT cs-gpios: GENI hardware CS0 drives gpio57. */
+		cs-gpio = <&tlmm 57 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		wakeup-source;
@@ -449,7 +450,6 @@
 		vcc_1v8-supply = <&pm6125_l13>;
 		touchscreen-size-x = <4320>;
 		touchscreen-size-y = <9648>;
-		/* NT36672C reports display pixels (12-bit or high-reso) */
 		touchpanel,display-coords = <1080 2412>;
 	};
 };

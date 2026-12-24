@@ -322,35 +322,37 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	usleep_range(5000, 6000);
 	gpiod_set_value_cansleep(pinfo->reset_gpio, 0);
 	usleep_range(5000, 6000);
+	/* qcom,mdss-dsi-init-delay-us = <1000> (panel dtsi:31) */
+	usleep_range(1000, 2000);
 
 	/* on/off commands are LP mode (panel file :273-275) */
 	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
 	ili7807s_init_pre_pps(&ctx);
-	ili7807s_init_post_pps(&ctx);
 
 	/*
-	 * DSC PPS after display-on (0x29, end of init_post_pps), LP.
-	 * The oplus on-command this driver ports (panel dtsi:163-239)
-	 * carries no PPS at all: downstream host sends PPS +
-	 * compression mode itself, after panel enable, in LP
-	 * (qcom,bl-dsc-cmd-state = "dsi_lp_mode", panel dtsi:314).
-	 * M5.15/M5.16 inserted PPS between sleep-out and the
-	 * post-PPS regs (pages 0x0e/0x0c/0x1e/0x0b/0x02, GRAM
-	 * arbiter reset 0xbd=0x01 panel dtsi:234-235, display-on
-	 * :237-238) and lockscreen stayed pink/magenta with
-	 * flickering color boxes in the detailed background while
-	 * flat white text/spinner stayed white: decoder apparently
-	 * not latching that PPS (OTP PPS instead: convert_rgb /
-	 * slice / RC mismatch corrupts detail, flat areas pass).
-	 * Send PPS last, like panel-lg-sw43408.c PPS+compression
-	 * after display-on. Vendor page 0x17 reg 0x20 verbatim
-	 * (panel dtsi:121-136, convert_rgb=1 PPS[4]=0x30, slice
-	 * 540x12, 8bpp) first, then standard PPS 0x0a (packed
-	 * byte-identical: host RC recompute yields downstream
-	 * final_offset 4336, nfl 2235, slice_bpg 2170, scale_inc
-	 * 287, dec_delay 526) + compression selector 1, like
-	 * il79900a vendor-page PPS (panel-ilitek-ili9882t.c).
+	 * DSC PPS at the official standard on-command position
+	 * (panel dtsi:118-140): after sleep-out (0x11 + 63 ms,
+	 * end of init_pre_pps), before the post-PPS regs
+	 * (pages 0x0e/0x0c/0x1e/0x0b/0x02, GRAM arbiter reset
+	 * 0xbd=0x01 :234-235) and display-on (0x29 :237-238),
+	 * LP (on-command-state :273, bl-dsc-cmd-state :314).
+	 * The oplus on-command (dtsi:163-239) omits PPS because
+	 * the downstream host sends it; the standard sequence is
+	 * the only official PPS position in the file.
+	 * History: M5.15/M5.16 PPS here + invented DSC MULTIPLEX
+	 * soft-slice bit = pink; M5.17 PPS after display-on +
+	 * MULTIPLEX = pink; M5.18+ PPS after display-on with
+	 * MULTIPLEX dropped = still pink. PPS here with
+	 * MULTIPLEX off (upstream-only, setup-and-build.sh
+	 * revert) is the untested official combination.
+	 * Vendor page 0x17 reg 0x20 verbatim (dtsi:121-136,
+	 * convert_rgb=1 PPS[4]=0x30, slice 540x12, 8bpp) first,
+	 * then standard PPS 0x0a (packed byte-identical: host
+	 * RC recompute yields downstream final_offset 4336,
+	 * nfl 2235, slice_bpg 2170, scale_inc 287, dec_delay
+	 * 526) + compression selector 1, like il79900a
+	 * vendor-page PPS (panel-ilitek-ili9882t.c).
 	 */
 	{
 		static const u8 vendor_pps[] = {
@@ -376,12 +378,14 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x17);
 		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
 						sizeof(vendor_pps));
-		/* post-panel-on command: back to page 0 (panel dtsi:245-247) */
-		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x00);
 	}
 	mipi_dsi_picture_parameter_set_multi(&ctx, &pps);
 	mipi_dsi_compression_mode_ext_multi(&ctx, true,
 					    MIPI_DSI_COMPRESSION_DSC, 1);
+
+	ili7807s_init_post_pps(&ctx);
+	/* post-panel-on command: back to page 0 (panel dtsi:245-247) */
+	mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x00);
 
 	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
@@ -399,6 +403,8 @@ err_vddio:
 		return ctx.accum_err;
 	}
 
+	/* oplus,mdss-dsi-pre-bl-delay-ms = <30> (panel dtsi:302-303) */
+	msleep(30);
 	return backlight_enable(panel->backlight);
 }
 
