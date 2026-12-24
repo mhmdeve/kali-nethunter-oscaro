@@ -75,6 +75,7 @@ struct ili7807s {
 	struct spi_device *spi;
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;
+	struct gpio_desc *irq_gpio;
 	struct dentry *debugfs;
 	struct mutex lock;		/* raw_buf / counters */
 	u8 raw_buf[ILI7807S_RAW_MAX];
@@ -86,11 +87,12 @@ struct ili7807s {
 };
 
 /*
- * Reset: polarity from DT (reset-gpios GPIO_ACTIVE_LOW in the board
- * DTS, so logical 1 = asserted). Overlay only proves gpio21 idles
- * low in both its poweron/poweroff pinctrl states; pulse and boot
- * delays below are placeholders (TODO: replace with traced values
- * from the downstream tp driver / logic-analyser capture of stock).
+ * Reset: OnePlusOSS overlay reset-gpio=<&tlmm 21 0x00> (flags 0 =
+ * ACTIVE_HIGH) and ts_reset poweron pinctrl = output-low
+ * (overlay-common:622,266-278): deasserted = physical LOW,
+ * asserted = physical HIGH. M5.15 DTS had ACTIVE_LOW, so this
+ * reset sequence ended physical HIGH = IC held in reset (IRQ 0).
+ * Pulse/boot delays still placeholders (no downstream tp driver).
  */
 static void ili7807s_reset(struct ili7807s *ts)
 {
@@ -266,7 +268,7 @@ static int ili7807s_probe(struct spi_device *spi)
 	if (ret)
 		return dev_err_probe(dev, ret, "spi_setup failed\n");
 
-	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(ts->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ts->reset_gpio),
 				     "reset gpio\n");
@@ -323,8 +325,12 @@ static int ili7807s_probe(struct spi_device *spi)
 			    &ili7807s_reset_fops);
 	debugfs_create_bool("raw_capture", 0644, ts->debugfs, &raw_capture);
 
-	dev_info(dev, "ili7807s irq gpio22 level=%d (idle high expected)\n",
-		 ts->reset_gpio ? gpiod_get_value_cansleep(ts->reset_gpio) : -1);
+	ts->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
+	if (IS_ERR(ts->irq_gpio))
+		ts->irq_gpio = NULL;
+	dev_info(dev, "ili7807s reset gpio21=%d irq gpio22=%d (reset low, irq idle high expected)\n",
+		 ts->reset_gpio ? gpiod_get_value_cansleep(ts->reset_gpio) : -1,
+		 ts->irq_gpio ? gpiod_get_value_cansleep(ts->irq_gpio) : -1);
 	dev_info(dev,
 		 "ILI7807S bring-up probe ok: %dx%d, spi mode %u, %u Hz, irq %d, raw_capture=%d (no protocol decode yet)\n",
 		 ts->size_x, ts->size_y, spi->mode, spi->max_speed_hz,

@@ -249,6 +249,8 @@ static void ili7807s_off_cmds(struct mipi_dsi_multi_context *ctx)
 
 static int ili7807s_panel_prepare(struct drm_panel *panel)
 {
+	/* M5.16: power-button wake trace - prepare must rerun on DPMS on */
+	pr_info("ili7807s: prepare (wake) start\n");
 	struct ili7807s_panel *pinfo = to_ili7807s_panel(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = pinfo->dsi };
 	struct drm_dsc_picture_parameter_set pps;
@@ -302,19 +304,41 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	 * green missing, white text OK). Send vendor PPS verbatim
 	 * first, then standard PPS + compression mode as before.
 	 */
-	drm_dsc_pps_payload_pack(&pps, &pinfo->dsc);
+	/* M5.16: verbatim downstream vendor PPS (panel dtsi:121-136)
+	 * + compression selector 1, like il79900a vendor-page PPS
+	 * (panel-ilitek-ili9882t.c:518-555). M5.15 generated PPS was
+	 * RC-mutated by dsi_host (final_offset 4336->4300) and used
+	 * selector 0; decoder may select OTP PPS0 and decode YCoCg
+	 * as RGB = magenta. PPS pack itself verified byte-identical
+	 * to downstream, convert_rgb=1 both sides. */
 	{
-		u8 vendor_pps[1 + 5 + sizeof(pps)];
+		static const u8 vendor_pps[] = {
+			0x20, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x6c,
+			0x04, 0x38, 0x00, 0x0c, 0x02, 0x1c, 0x02, 0x1c,
+			0x02, 0x00, 0x02, 0x0e, 0x00, 0x20, 0x01, 0x1f,
+			0x00, 0x07, 0x00, 0x0c, 0x08, 0xbb, 0x08, 0x7a,
+			0x18, 0x00, 0x10, 0xf0, 0x03, 0x0c, 0x20, 0x00,
+			0x06, 0x0b, 0x0b, 0x33, 0x0e, 0x1c, 0x2a, 0x38,
+			0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7b,
+			0x7d, 0x7e, 0x01, 0x02, 0x01, 0x00, 0x09, 0x40,
+			0x09, 0xbe, 0x19, 0xfc, 0x19, 0xfa, 0x19, 0xf8,
+			0x1a, 0x38, 0x1a, 0x78, 0x1a, 0xb6, 0x2a, 0xf6,
+			0x2b, 0x34, 0x2b, 0x74, 0x3b, 0x74, 0x6b, 0xf4,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		};
 
-		vendor_pps[0] = 0x20;
-		memset(&vendor_pps[1], 0, 5);
-		memcpy(&vendor_pps[6], &pps, sizeof(pps));
+		drm_dsc_pps_payload_pack(&pps, &pinfo->dsc);
 		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x17);
 		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
-					       sizeof(vendor_pps));
+						sizeof(vendor_pps));
 	}
 	mipi_dsi_picture_parameter_set_multi(&ctx, &pps);
-	mipi_dsi_compression_mode_multi(&ctx, true);
+	mipi_dsi_compression_mode_ext_multi(&ctx, true,
+					    MIPI_DSI_COMPRESSION_DSC, 1);
 
 	ili7807s_init_post_pps(&ctx);
 
@@ -339,6 +363,7 @@ err_vddio:
 
 static int ili7807s_panel_unprepare(struct drm_panel *panel)
 {
+	pr_info("ili7807s: unprepare (screen off) start\n");
 	struct ili7807s_panel *pinfo = to_ili7807s_panel(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = pinfo->dsi };
 

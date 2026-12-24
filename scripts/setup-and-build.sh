@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.15 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.16 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.15"
+VER="${KVER}-oscaro-m5.16"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -97,7 +97,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.15.config)"
+log "Configuring kernel (oscaro-m5.16.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -159,7 +159,7 @@ for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln 
   ln -sf busybox "$ROOT/bin/$a"
 done
 # linux-firmware (ath10k/qca/qcom) for Wi-Fi/BT. regulatory.db moved out
-# of linux-firmware into wireless-regdb (old URL 404s -> native M5.15
+# of linux-firmware into wireless-regdb (old URL 404s -> native M5.16
 # shipped without it, cfg80211 load -2). Fail loud: no silent warn.
 mkdir -p "$ROOT/lib/firmware/ath10k/WCN3990/hw1.0" "$ROOT/lib/firmware/qca" "$ROOT/lib/firmware/qcom" "$ROOT/usr/sbin" "$ROOT/sbin"
 FW=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
@@ -229,7 +229,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.15.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.16.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned
