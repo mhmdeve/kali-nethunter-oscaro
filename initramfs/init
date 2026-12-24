@@ -25,6 +25,44 @@ stop_wdt() { [ -n "$WDT_PID" ] && kill $WDT_PID 2>/dev/null; WDT_PID=""; sleep 1
 [ -e /dev/watchdog ] && start_wdt
 echo "OSCARO M5.14 watchdog single-owner petting" 
 
+# M5.36 ZAP FIRST: M5.35 dmesg proved race - adreno_load_gpu at
+# 17.34s requested qcom/a615_zap.mdt (-2, gpu hw init failed)
+# before init reached vendor copy (banner/USB/modem scan first).
+# Zap is device-signed in vendor/firmware (proprietary-files
+# :1087-1091), vendor erofs logical in super. Extract FIRST,
+# before banner/USB/modem. Read-only throughout.
+mkdir -p /lib/firmware/qcom /dev/disk/by-partlabel /mnt/vendor
+oscaro_extract_zap() {
+  [ -f /lib/firmware/qcom/a615_zap.mdt ] && return 0
+  for i in $(seq 1 20); do
+    for b in /sys/class/block/sd*; do
+      pn=$(sed -n 's/^PARTNAME=//p' "$b/uevent" 2>/dev/null)
+      [ -n "$pn" ] && ln -sf "/dev/$(basename $b)" "/dev/disk/by-partlabel/$pn"
+    done
+    [ -e /dev/disk/by-partlabel/super ] && break
+    sleep 1
+  done
+  sup=/dev/disk/by-partlabel/super
+  [ -e "$sup" ] || { echo "OSCARO M5.36 zap: no super partition" | tee /dev/kmsg; return 1; }
+  set -- $(/usr/sbin/oscaro-lp-vendor "$sup" 2>/tmp/lp-vendor.log)
+  cat /tmp/lp-vendor.log
+  [ -n "$1" ] && [ -n "$2" ] || { echo "OSCARO M5.36 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
+  echo "OSCARO M5.36 zap: vendor extent offset=$1 size=$2" | tee /dev/kmsg
+  LOOP=$(losetup -f 2>/dev/null)
+  [ -n "$LOOP" ] && losetup -o "$1" --sizelimit "$2" "$LOOP" "$sup" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
+  if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
+    cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1
+    umount /mnt/vendor
+  else
+    cat /tmp/vendor-mount.log
+  fi
+  losetup -d "$LOOP" 2>/dev/null
+  ls -lh /lib/firmware/qcom/a615_zap.* 2>&1 | tee /dev/kmsg
+  [ -f /lib/firmware/qcom/a615_zap.mdt ]
+}
+oscaro_extract_zap
+echo "OSCARO M5.36 zap extract rc=$? uptime=$(cat /proc/uptime)" | tee /dev/kmsg
+
 echo ""
 echo "=================================================="
 echo "OSCARO M5.14 INITRAMFS BOOTED"
@@ -177,6 +215,27 @@ if [ ! -f /lib/firmware/qcom/a615_zap.mdt ]; then
   done
 fi
 ls -lh /lib/firmware/qcom/a615_zap.mdt /lib/firmware/qcom/a630_sqe.fw 2>&1
+# M5.36: if DRM probed before zap landed, gpu=NULL for the whole
+# boot (adreno_load_gpu once at bind) and phoc gles2 sticks.
+# Rebind msm once now zap is present, still in initramfs pre-phosh.
+GPU_OK=0
+if [ -f /lib/firmware/qcom/a615_zap.mdt ]; then
+  if dmesg | grep -q "gpu hw init failed"; then
+    echo "OSCARO M5.36 zap present but GPU failed earlier, rebinding msm DRM" | tee /dev/kmsg
+    FAILS_BEFORE=$(dmesg | grep -c "gpu hw init failed")
+    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/unbind 2>&1
+    sleep 2
+    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/bind 2>&1
+    sleep 3
+    FAILS_AFTER=$(dmesg | grep -c "gpu hw init failed")
+    ls -l /dev/dri/ 2>&1 | tee /dev/kmsg
+    dmesg | grep -iE "adreno|zap|gpu hw" | tail -10
+    [ "$FAILS_AFTER" = "$FAILS_BEFORE" ] && GPU_OK=1
+  else
+    GPU_OK=1
+  fi
+fi
+echo "OSCARO M5.36 GPU_OK=$GPU_OK" | tee /dev/kmsg
 # AP daemons BEFORE modem start (Android order: rmt_storage/tftp_server
 # up, then PIL modem). rmtfs -r = EFS read-only first test (no writes to
 # modemst/fsg), -P raw partitions via by-partlabel, -s syncs/starts mss.
@@ -340,6 +399,8 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       cp /lib/firmware/qcom/a615_zap.* /lib/firmware/qcom/a630_sqe.fw \
         /mnt/root/usr/lib/firmware/qcom/ 2>/dev/null
       ls -lh /mnt/root/usr/lib/firmware/qcom/a615_zap.mdt 2>&1
+      if [ "$GPU_OK" = 1 ]; then echo ok > /mnt/root/etc/oscaro-gpu-ok; else rm -f /mnt/root/etc/oscaro-gpu-ok; fi
+      ls -l /mnt/root/etc/oscaro-gpu-ok 2>&1
       # Modem/WLAN fw into rootfs too: remoteproc autostart fires again
       # under systemd where initramfs /lib/firmware is gone (native M5.14
       # dmesg: modem.mdt load -2 at 30s). Copy split image + wifi/bt fw.
@@ -423,6 +484,11 @@ ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
+# M5.36: zap/GPU absent -> llvmpipe fallback, never stick phosh.
+if [ ! -f /etc/oscaro-gpu-ok ]; then
+  echo "OSCARO M5.36 GPU absent, llvmpipe fallback"
+  export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+fi
 # glycin bwrap svg loader exit1 crashes phosh. GDK_PIXBUF_DISABLE_GLYCIN
 # does not exist (M5.14 mistake); libglycin 4.0.5 honours this exact var.
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
