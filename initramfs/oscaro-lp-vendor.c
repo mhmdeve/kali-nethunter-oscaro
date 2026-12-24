@@ -19,7 +19,10 @@
  * exact vs AOSP liblp utility.cpp - reserved 4096, primary geometry
  * @4096, BACKUP geometry @8192, primary metadata @12288+slot*max,
  * backup metadata @12288+slots*max+slot*max (NOT end of super).
- * Helper probed 8192 (backup geometry) and end-of-super. Fixed. */
+ * Helper probed 8192 (backup geometry) and end-of-super. Fixed.
+ * M5.42 audit: geometry sanity + descriptor range checks. Extent
+ * table entries were read without bounds-checking e_off/e_sz
+ * against tables_size (OOB read on corrupt metadata). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +50,9 @@ int main(int argc, char **argv)
 	}
 	max_size = le32(geo + 40); slot_count = le32(geo + 44);
 	fprintf(stderr, "LP geometry max_size=%u slots=%u\n", max_size, slot_count);
+	if (max_size < 4096 || max_size > 1048576 || !slot_count || slot_count > 8) {
+		fprintf(stderr, "LP geometry insane, refusing\n"); return 1;
+	}
 	{ off_t sup_sz = lseek(fd, 0, SEEK_END);
 	(void)sup_sz;
 	for (slot = 0; slot < (int)slot_count * 2 && slot < 8; slot++) {
@@ -71,8 +77,15 @@ int main(int argc, char **argv)
 		b_off=le32(hdr+116); b_num=le32(hdr+120); b_sz=le32(hdr+124);
 		fprintf(stderr, "slot %d hdr=%u tables=%u parts=%u extents=%u blockdevs=%u\n",
 			slot, header_size, tables_size, p_num, e_num, b_num);
-		if (!tables_size || tables_size > max_size || p_sz < 52 || e_sz < 24)
+		if (header_size < 128 || header_size > max_size || !tables_size ||
+		    tables_size > max_size - header_size ||
+		    p_sz < 52 || e_sz < 24 || (b_num && b_sz < 64) ||
+		    (uint64_t)p_off + (uint64_t)p_num * p_sz > tables_size ||
+		    (uint64_t)e_off + (uint64_t)e_num * e_sz > tables_size ||
+		    (uint64_t)b_off + (uint64_t)b_num * b_sz > tables_size) {
+			fprintf(stderr, "slot %d tables/descriptors out of range\n", slot);
 			continue;
+		}
 		tables = malloc(tables_size);
 		if (!tables || rd(fd, tables, tables_size, moff + header_size)) {
 			free(tables); continue;
@@ -81,7 +94,6 @@ int main(int argc, char **argv)
 			const unsigned char *pe = tables + p_off + i * p_sz;
 			char name[37]; uint32_t first, num, j;
 			uint64_t offs[MAXEXT], szs[MAXEXT], total = 0; int ok = 1, is_b;
-			if (p_off + (i + 1) * p_sz > tables_size) break;
 			memcpy(name, pe, 36); name[36] = 0;
 			first = le32(pe + 40); num = le32(pe + 44);
 			fprintf(stderr, "part %s extents=%u first=%u\n", name, num, first);
@@ -95,8 +107,8 @@ int main(int argc, char **argv)
 				uint32_t type = le32(ee + 8), src = le32(ee + 20);
 				uint64_t first_sector = 0;
 				if (type != 0 || !sectors) { ok = 0; break; }
-				if (src < b_num && b_off + (src + 1) * b_sz <= tables_size)
-					first_sector = le64(tables + b_off + src * b_sz);
+				if (src >= b_num) { ok = 0; break; }
+				first_sector = le64(tables + b_off + src * b_sz);
 				offs[j] = (first_sector + data) * 512;
 				szs[j] = sectors * 512; total += szs[j];
 			}

@@ -53,9 +53,11 @@ oscaro_extract_zap() {
   cat /tmp/lp-vendor.log; cat /tmp/lp-vendor.extents
   # M5.40: helper log to kmsg too - M5.39 dmesg showed only
   # "extent not found", cause (geometry/names) was console-only.
-  sed 's/^/OSCARO M5.41 lp: /' /tmp/lp-vendor.log > /dev/kmsg 2>/dev/null
-  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.41 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
-  echo "OSCARO M5.41 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
+  # M5.42: one kmsg record per line (multi-line write = one record,
+  # continuation lines lose timestamps and grep context).
+  while IFS= read -r line; do echo "OSCARO M5.42 lp: $line" > /dev/kmsg; done < /tmp/lp-vendor.log
+  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.42 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
+  echo "OSCARO M5.42 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
   VDEV="$sup"; VOFF=0; VSIZE=""
   if [ "$(wc -l < /tmp/lp-vendor.extents)" -gt 1 ]; then
     # multi-extent vendor: concatenate extents to tmpfs image, loop that
@@ -71,16 +73,24 @@ oscaro_extract_zap() {
   LOOP=$(losetup -f 2>/dev/null)
   # busybox losetup: -o offset only, no --sizelimit; erofs superblock
   # carries filesystem size, sizelimit not needed.
-  [ -n "$LOOP" ] && losetup -o "$VOFF" "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log; return 1; }
+  [ -n "$LOOP" ] && losetup -r -o "$VOFF" "$LOOP" "$VDEV" 2>/tmp/losetup.log || { cat /tmp/losetup.log | tee /dev/kmsg; return 1; }
   if mount -t erofs -o ro "$LOOP" /mnt/vendor 2>/tmp/vendor-mount.log; then
-    cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1
+    cp /mnt/vendor/firmware/a615_zap.* /lib/firmware/qcom/ 2>&1 | tee /dev/kmsg
     umount /mnt/vendor
   else
-    cat /tmp/vendor-mount.log
+    echo "OSCARO M5.42 zap: vendor erofs mount failed:" | tee /dev/kmsg
+    cat /tmp/vendor-mount.log | tee /dev/kmsg
   fi
   losetup -d "$LOOP" 2>/dev/null; rm -f /tmp/vendor.img
   ls -lh /lib/firmware/qcom/a615_zap.* 2>&1 | tee /dev/kmsg
-  [ -f /lib/firmware/qcom/a615_zap.mdt ]
+  # M5.42: zap is split PIL image (proprietary-files:1087-1091
+  # b00+b01+b02+elf+mdt). mdt alone cannot load; require all five
+  # non-empty, not just mdt existence.
+  for z in mdt elf b00 b01 b02; do
+    [ -s "/lib/firmware/qcom/a615_zap.$z" ] || {
+      echo "OSCARO M5.42 zap: a615_zap.$z missing/empty" | tee /dev/kmsg; return 1; }
+  done
+  echo "OSCARO M5.42 zap: all split files present" | tee /dev/kmsg
 }
 oscaro_extract_zap
 echo "OSCARO M5.36 zap extract rc=$? uptime=$(cat /proc/uptime)" | tee /dev/kmsg
@@ -222,14 +232,22 @@ if [ -f /lib/firmware/qcom/a615_zap.mdt ]; then
   if dmesg | grep -q "gpu hw init failed"; then
     echo "OSCARO M5.36 zap present but GPU failed earlier, rebinding msm DRM" | tee /dev/kmsg
     FAILS_BEFORE=$(dmesg | grep -c "gpu hw init failed")
-    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/unbind 2>&1
+    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/unbind 2>/tmp/msm-unbind.log
+    echo "OSCARO M5.42 msm unbind rc=$? $(cat /tmp/msm-unbind.log)" | tee /dev/kmsg
     sleep 2
-    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/bind 2>&1
+    echo 5e01000.display-controller > /sys/bus/platform/drivers/msm/bind 2>/tmp/msm-bind.log
+    echo "OSCARO M5.42 msm bind rc=$? $(cat /tmp/msm-bind.log)" | tee /dev/kmsg
     sleep 3
     FAILS_AFTER=$(dmesg | grep -c "gpu hw init failed")
     ls -l /dev/dri/ 2>&1 | tee /dev/kmsg
     dmesg | grep -iE "adreno|zap|gpu hw" | tail -10
-    [ "$FAILS_AFTER" = "$FAILS_BEFORE" ] && GPU_OK=1
+    # M5.42: GPU_OK only if rebind produced card+render nodes and
+    # no new hw-init failure. Else pixman fallback, never stick.
+    if [ "$FAILS_AFTER" = "$FAILS_BEFORE" ] && ls /dev/dri/card* >/dev/null 2>&1 && ls /dev/dri/renderD* >/dev/null 2>&1; then
+      GPU_OK=1
+    else
+      echo "OSCARO M5.42 GPU rebind not proven (fails $FAILS_BEFORE->$FAILS_AFTER), pixman fallback" | tee /dev/kmsg
+    fi
   else
     GPU_OK=1
   fi
