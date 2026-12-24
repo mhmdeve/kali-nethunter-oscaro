@@ -64,7 +64,12 @@ sh -n "$R/usr/local/sbin/oscaro-phosh-debug"; sh -n "$R/usr/local/sbin/oscaro-ph
 #    running. Restore 80% if 0 at session start.
 # 4. Missing keyboard/powerdevil only warned in log (keyboard/
 #    power), missing core (kwin/plasmashell) = phosh fallback.
-exec >>/var/log/oscaro-plasma.log 2>&1
+export HOME=/home/kali
+if [ -w /var/log/oscaro-plasma.log ] || touch /var/log/oscaro-plasma.log 2>/dev/null; then
+  exec >>/var/log/oscaro-plasma.log 2>&1
+else
+  exec >>"$HOME/oscaro-plasma.log" 2>&1
+fi
 echo "=== plasma start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1; id
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE DESKTOP_SESSION=plasma
@@ -74,6 +79,11 @@ export LIBSEAT_BACKEND=seatd QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=KDE
 export PLASMA_PLATFORM=phone:handset PLASMA_DEFAULT_SHELL=org.kde.plasma.mobileshell
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks EGL_PLATFORM=wayland
 export KWIN_DRM_DEVICES=/dev/dri/card1
+# M5.59: kwin creates wayland-0 (sockets cleaned above);
+# export + import below so user services see the display.
+# Powerdevil itself is pinned offscreen in its drop-in
+# (autostarts before compositor, xcb crash loop x94).
+export WAYLAND_DISPLAY=wayland-0
 echo "KWIN_DRM_DEVICES=$KWIN_DRM_DEVICES LIBSEAT_BACKEND=$LIBSEAT_BACKEND"
 # GPU absent (zap failed): software GL, never hang on adreno.
 if [ ! -f /etc/oscaro-gpu-ok ]; then
@@ -118,17 +128,18 @@ fi
 START=$(date +%s)
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-  systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY 2>&1
-  dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
+  systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY 2>&1
+  dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP DISPLAY 2>&1
+  systemctl --user reset-failed plasma-powerdevil.service 2>&1 || true
   systemctl --user restart plasma-powerdevil.service 2>&1 || echo "WARN plasma-powerdevil.service restart failed"
   sleep 1; pgrep -a powerdevil || echo "WARN powerdevil not running after restart"
   if command -v startplasmamobile >/dev/null 2>&1; then startplasmamobile; RC=$?; else startplasma-wayland; RC=$?; fi
 else
   echo "WARN no systemd user bus, private bus + manual powerdevil"
   if command -v startplasmamobile >/dev/null 2>&1; then
-    dbus-run-session -- sh -c 'powerdevil & exec startplasmamobile'; RC=$?
+    dbus-run-session -- sh -c 'QT_QPA_PLATFORM=offscreen powerdevil & exec startplasmamobile'; RC=$?
   else
-    dbus-run-session -- sh -c 'powerdevil & exec startplasma-wayland'; RC=$?
+    dbus-run-session -- sh -c 'QT_QPA_PLATFORM=offscreen powerdevil & exec startplasma-wayland'; RC=$?
   fi
 fi
 echo "=== plasma exited rc=$RC after $(( $(date +%s) - START ))s $(date), falling back to phosh ==="
@@ -211,12 +222,31 @@ ln -sf /usr/lib/systemd/user/plasma-powerdevil.service $R/home/kali/.config/syst
 # Slow first start (UPower/logind/KWin) needs longer.
 mkdir -p "$R/home/kali/.config/systemd/user/plasma-powerdevil.service.d"
 cat > "$R/home/kali/.config/systemd/user/plasma-powerdevil.service.d/oscaro.conf" <<'EOPDD'
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
 [Service]
+Environment=QT_QPA_PLATFORM=offscreen
+Environment=XDG_RUNTIME_DIR=/run/user/1000
 TimeoutStartSec=60
 TimeoutStopSec=10
 Restart=on-failure
-RestartSec=2
+RestartSec=10
 EOPDD
+  # M5.59 powerdevil crash loop: autostarted via
+  # default.target before any compositor, Qt defaulted to
+  # xcb, "could not connect to display", ABRT restart x94
+  # (Hamza journal). Wayland socket does not exist yet at
+  # user-manager start (phosh socket name differs too), so
+  # drop-in sets QT_QPA_PLATFORM=offscreen: brightness/
+  # power via D-Bus+sysfs needs no display. RestartSec=10
+  # + StartLimitBurst=5 stops any future crash loop.
+  # Plasma log missing: kali cannot create files in
+  # root-owned /var/log, exec redirect failed. Pre-create
+  # both logs world-writable every boot.
+  mkdir -p "$R/var/log"
+  touch "$R/var/log/oscaro-plasma.log" "$R/var/log/oscaro-phosh.log"
+  chmod 666 "$R/var/log/oscaro-plasma.log" "$R/var/log/oscaro-phosh.log"
 printf 'SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%%k/brightness"\n' \
   > "$R/etc/udev/rules.d/99-oscaro-backlight.rules"
 for g in video bluetooth input render; do

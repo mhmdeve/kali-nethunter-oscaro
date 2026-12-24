@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.58"
+VER="${KVER}-oscaro-m5.59"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -624,6 +624,19 @@ done
 grep -q "plasma-keyboard maliit-keyboard" "$REPO/scripts/install-kde-plasma.sh" || {
   echo "ERROR M5.58 installer keyboard fallback missing" >&2; exit 1; }
 echo "M5.58 essential-individual + plasma-keyboard + upower/powerdevil-timeout OK"
+# M5.59 powerdevil xcb crash loop x94: autostart before
+# compositor, Qt xcb could not connect to display, ABRT.
+# Drop-in offscreen + RestartSec=10 + start limit, plasma
+# log pre-created 666 (kali cannot create in /var/log),
+# WAYLAND_DISPLAY imported in plasma session.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "Environment=QT_QPA_PLATFORM=offscreen" "$f" || { echo "ERROR M5.59 powerdevil offscreen missing in $f" >&2; exit 1; }
+  grep -q "StartLimitBurst=5" "$f" || { echo "ERROR M5.59 powerdevil start limit missing in $f" >&2; exit 1; }
+  grep -q "RestartSec=10" "$f" || { echo "ERROR M5.59 powerdevil RestartSec missing in $f" >&2; exit 1; }
+  grep -q "WAYLAND_DISPLAY=wayland-0" "$f" || { echo "ERROR M5.59 WAYLAND_DISPLAY missing in $f" >&2; exit 1; }
+  grep -q "chmod 666.*oscaro-plasma.log" "$f" || { echo "ERROR M5.59 plasma log pre-create missing in $f" >&2; exit 1; }
+done
+echo "M5.59 powerdevil offscreen + crash-loop limit + plasma log OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -839,7 +852,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
