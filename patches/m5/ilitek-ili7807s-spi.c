@@ -15,7 +15,12 @@
  *  SPI: mode 0, 8 bpw; downstream forces chip_select=0 and
  *    max_speed_hz=freq[SPI_CLK=9]=10 MHz despite DT 15 MHz
  *    (ili7807s_qcom.c:2367-2412, ili7807s.h:80,341-356).
- *    Here DT reg/cs-gpios both land on tlmm57, speed capped to 10 MHz.
+ *    M5.29: DT reg=<1> kept, driver spi_set_chipselect(spi,0,0)
+ *    before spi_setup (ili7807s_qcom.c:2394-2395) so GENI CS0
+ *    asserts gpio57 (qup02 mux, overlay-common:443-481).
+ *    M5.28 held gpio57 high as GPIO: CS never asserted.
+ *    cs-gpio DT prop is bookkeeping only, never requested
+ *    (strict pinmux -EINVAL). Speed capped to 10 MHz.
  *  Framing (ili7807s_qcom.c:29-161 split, :303-445 wrapper,
  *    ili7807s.h:321-323): write = [0x82, len_be16, payload...] then
  *    1 ms delay; in ICE mode write = [0x82, payload...] (no length).
@@ -102,7 +107,7 @@
  * overlay ilitek@1 node, nt36672c matches but has no oscar
  * DT node. Power: probe power_control holds reset low;
  * display power_on = bias +-5.5V, regulators skipped,
- * panel reset, LCD_CTL_CS_ON (gpio57 high), TP_LOAD_FW
+ * panel reset, CS0 muxed qup02 (M5.29), TP_LOAD_FW
  * (reset pulse + ICE + upload). Follower mirrors that
  * after panel prepare, enabling L13 vcc_1v8 first.
  *
@@ -190,7 +195,6 @@ struct ili7807s {
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;	/* ACTIVE_LOW: 1 = asserted */
 	struct gpio_desc *irq_gpio;
-	struct gpio_desc *cs_gpio;	/* gpio57, official CS_ON high */
 	struct regulator *vcc_1v8;	/* panel vddio L13A */
 	struct dentry *debugfs;
 	struct drm_panel_follower follower;
@@ -717,10 +721,10 @@ static int ili_upload_once(struct ili7807s *ts)
 	msleep(50);
 	ts->running = true;
 	ts->upload_count++;
-	dev_info(&ts->spi->dev, "touch FW uploaded and running (upload #%u, irq gpio raw=%d cs raw=%d)\n",
+	dev_info(&ts->spi->dev, "touch FW uploaded and running (upload #%u, irq gpio raw=%d chipselect=%u)\n",
 		 ts->upload_count,
 		 ts->irq_gpio ? gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1,
-		 ts->cs_gpio ? gpiod_get_raw_value_cansleep(ts->cs_gpio) : -1);
+		 spi_get_chipselect(ts->spi, 0));
 	ili_mode_switch(ts);
 	return 0;
 out_ice:
@@ -973,8 +977,8 @@ static const struct drm_panel_follower_funcs ili_follower_funcs = {
 /*
  * LCD_CTL_TP_LOAD_FW equivalent: panel driver calls this inside
  * prepare, after bias + panel reset, before DCS init -- official
- * order (display power_on: bias, panel reset, LCD_CTL_CS_ON,
- * TP_LOAD_FW, then on-command). Follower panel_prepared remains
+ * order (display power_on: bias, panel reset, TP_LOAD_FW,
+ * then on-command; CS0 asserted by GENI, M5.29). Follower panel_prepared remains
  * as fallback. Weak stub in panel driver if touch not built.
  */
 static struct ili7807s *ili_instance;
@@ -997,12 +1001,12 @@ static int ili_status_show(struct seq_file *s, void *unused)
 	mutex_lock(&ts->lock);
 	seq_printf(s,
 		   "running=%d uploads=%u irq=%llu reports=%llu ack_err=%llu csum_err=%llu\n"
-		   "irq_gpio_raw=%d cs_raw=%d reset_logical=%d spi=%uHz mode=%u\n"
+		   "irq_gpio_raw=%d chipselect=%u reset_logical=%d spi=%uHz mode=%u\n"
 		   "last_report: %*ph\n",
 		   ts->running, ts->upload_count, ts->irq_count,
 		   ts->report_count, ts->ack_err_count, ts->csum_err_count,
 		   ts->irq_gpio ? gpiod_get_raw_value_cansleep(ts->irq_gpio) : -1,
-		   ts->cs_gpio ? gpiod_get_raw_value_cansleep(ts->cs_gpio) : -1,
+		   spi_get_chipselect(ts->spi, 0),
 		   ts->reset_gpio ? gpiod_get_value_cansleep(ts->reset_gpio) : -1,
 		   ts->spi->max_speed_hz, ts->spi->mode,
 		   ILI_REPORT_LEN, ts->report);
@@ -1100,6 +1104,9 @@ static int ili_probe(struct spi_device *spi)
 
 	spi->mode = SPI_MODE_0;
 	spi->bits_per_word = 8;
+	/* Official ili7807s_qcom.c:2394-2395 forces chip_select=0
+	 * despite DT reg=<1>: GENI CS0 asserts gpio57 (M5.29). */
+	spi_set_chipselect(spi, 0, 0);
 	if (spi->max_speed_hz > ILI_SPI_MAX_HZ)
 		spi->max_speed_hz = ILI_SPI_MAX_HZ;
 	ret = spi_setup(spi);
@@ -1122,19 +1129,10 @@ static int ili_probe(struct spi_device *spi)
 		regulator_set_voltage(ts->vcc_1v8, 1800000, 1800000);
 		regulator_set_load(ts->vcc_1v8, 200000);
 	}
-	/*
-	 * Official CS: cs-gpio tlmm57 requested as GPIO and driven
-	 * high (common_driver.c:1733-1741,4324-4348; probe
-	 * tp_cs_gpio_notifier(1) ili7807s_qcom.c:3821-3827;
-	 * LCD_CTL_CS_ON/OFF common_driver.c:3891-3895). GENI CS
-	 * must not toggle the pad: DTS reg=<1> (official ilitek@1,
-	 * driver forces chip_select=0 downstream) and gpio57 is
-	 * removed from the qup02 SPI pinctrl state, so this GPIO
-	 * request succeeds (M5.25 -EINVAL was mux conflict).
-	 */
-	ts->cs_gpio = devm_gpiod_get_optional(dev, "cs", GPIOD_OUT_HIGH);
-	if (IS_ERR(ts->cs_gpio))
-		return dev_err_probe(dev, PTR_ERR(ts->cs_gpio), "cs gpio\n");
+	/* M5.29: cs-gpio prop never requested -- gpio57 is GENI
+	 * CS0 in qup02 mux; requesting it as GPIO is strict
+	 * pinmux -EINVAL and holding it high (M5.28) meant CS
+	 * never asserted. */
 	ts->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
 	if (IS_ERR(ts->irq_gpio))
 		ts->irq_gpio = NULL;

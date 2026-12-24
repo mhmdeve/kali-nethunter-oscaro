@@ -406,14 +406,16 @@
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;
-	/* M5.28 official CS whole: controller pinctrl qupv3_se2
-	 * gpio45/46/56 qup02; gpio57 is NOT in the SPI mux --
-	 * official common driver requests cs-gpio tlmm57 as
-	 * GPIO and drives it high (LCD_CTL_CS_ON), reg=<1>
-	 * with chip_select forced 0 downstream. GENI CS must
-	 * not toggle the pad. */
-	pinctrl-names = "default";
+	/* M5.29 CS root cause: M5.28 held gpio57 high as GPIO
+	 * (LCD_CTL_CS_ON theory) so CS never asserted and the
+	 * TDDI never answered. Official overlay-common:443-481
+	 * muxes gpio45/46/56/57 all qup02 in the active state;
+	 * GENI CS0 (driver forces chip_select=0, ili7807s_qcom.c
+	 * :2394-2395, DT reg=<1> kept) drives gpio57. Sleep
+	 * state parks 45/56/57 as gpio and 46 output-low. */
+	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&ts_spi_active>;
+	pinctrl-1 = <&ts_spi_sleep>;
 	/* M5.27 identity, official whole (no guessing):
 	 * tp_judge_ic_match (msm-5.4 touch_custom/touch.c:59-71)
 	 * registers a touch driver only if its name is a substring
@@ -437,16 +439,16 @@
 	 * consumer on L13 or it is disabled unused (M5.17
 	 * dummy read 0), so vcc_1v8 + panel vddio both wire
 	 * L13 and the follower enables it before upload.
-	 * cs-gpio tlmm57 is display LCD_CTL_CS bookkeeping;
-	 * GENI hardware CS0 (reg 0) drives the pad, idle
-	 * high = CS_ON. Never request it as GPIO (-EINVAL,
-	 * M5.25), never spi cs-gpios. irq flags 0x2002 =
+	 * cs-gpio tlmm57 is display LCD_CTL_CS bookkeeping
+	 * only; never request it as GPIO (strict pinmux
+	 * -EINVAL, M5.25/M5.28 CS never asserted). GENI CS0
+	 * drives gpio57 via qup02 mux (M5.29). irq flags 0x2002 =
 	 * ONESHOT|TRIGGER_FALLING. */
 	touchscreen@1 {
 		compatible = "ilitek,ili7807s";
-		/* official ilitek@1 reg=<1>; GENI CS1 unrouted,
-		 * gpio57 CS pad driven high as GPIO (official
-		 * tp_control_cs_gpio / LCD_CTL_CS_ON) */
+		/* official ilitek@1 reg=<1>; driver forces
+		 * chip_select=0 so GENI CS0 asserts gpio57
+		 * (qup02 mux on controller, M5.29) */
 		reg = <1>;
 		spi-max-frequency = <15000000>;
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
@@ -454,7 +456,7 @@
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		cs-gpio = <&tlmm 57 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_cs_active>;
+		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		panel = <&panel>; /* follower: LCD_CTL_TP_LOAD_FW */
 		firmware-name = "ilitek/AB258_DS_ILI001.bin";
 		vcc_1v8-supply = <&pm6125_l13>;
@@ -1146,23 +1148,30 @@
 	};
 
 	ts_spi_active: ts-spi-active-state {
-		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO: qup02,
-		 * drive6, bias-disable (overlay-common :427-482;
-		 * gpio57 CS excluded M5.28, GPIO high official) */
-		pins = "gpio45", "gpio46", "gpio56";
+		/* gpio45 CLK, gpio46 MOSI, gpio56 MISO, gpio57 CS:
+		 * all qup02, drive6, bias-disable
+		 * (overlay-common:443-481, M5.29) */
+		pins = "gpio45", "gpio46", "gpio56", "gpio57";
 		function = "qup02";
 		drive-strength = <6>;
 		bias-disable;
 	};
 
-	ts_cs_active: ts-cs-active-state {
-		/* gpio57 CS: GPIO output-high, official
-		 * tp_control_cs_gpio(1) / LCD_CTL_CS_ON */
-		pins = "gpio57";
+	ts_spi_sleep: ts-spi-sleep-state {
+		/* overlay-common:443-481 sleep: 45/56/57 gpio,
+		 * gpio46 gpio output-low, all drive6 bias-disable */
+		pins = "gpio45", "gpio56", "gpio57";
 		function = "gpio";
-		drive-strength = <8>;
+		drive-strength = <6>;
 		bias-disable;
-		output-high;
+
+		ts-spi-sleep-mosi {
+			pins = "gpio46";
+			function = "gpio";
+			drive-strength = <6>;
+			bias-disable;
+			output-low;
+		};
 	};
 
 	panel_pins: panel-pins-state {
