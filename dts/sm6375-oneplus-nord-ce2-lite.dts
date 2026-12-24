@@ -55,7 +55,10 @@
 	chassis-type = "handset";
 
 	chosen {
-		bootargs = "console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M initcall_debug";
+		/* M5.43: no initcall_debug/loglevel=8 - printk flood made
+		 * boot ~18s to init and dmesg unpasteable (M5.41 reboot
+		 * log truncated mid-initcall at 14.889s). */
+		bootargs = "console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=7 printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M";
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;

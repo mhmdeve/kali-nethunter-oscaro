@@ -15,20 +15,38 @@ mount -t devpts devpts /dev/pts 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
 mkdir -p /sys/fs/pstore
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+# M5.43: previous-boot pstore (ramoops) first, before overwriting pmsg.
+# M5.41 rebooted with only a truncated dmesg replay captured; pstore is
+# the retrievable record of why (panic/watchdog/GPU fault).
+for f in /sys/fs/pstore/*; do
+  [ -f "$f" ] || continue
+  echo "OSCARO M5.43 pstore $f:" | tee /dev/kmsg
+  tail -n 60 "$f" 2>/dev/null | while IFS= read -r line; do echo "OSCARO M5.43 pstore: $line" > /dev/kmsg; done
+done
 echo "OSCARO M5.14 init reached" > /dev/pmsg0 2>/dev/null
 dmesg > /dev/pmsg0 2>/dev/null
 echo "OSCARO M5.14 dmesg dumped to pmsg" > /dev/pmsg0 2>/dev/null
 # Pet hardware watchdog so a healthy init is not reset
 WDT_PID=""
+WDT_DEV=""
+[ -e /dev/watchdog ] && WDT_DEV=/dev/watchdog
+[ -z "$WDT_DEV" ] && [ -e /dev/watchdog0 ] && WDT_DEV=/dev/watchdog0
 start_wdt() {
   [ -n "$WDT_PID" ] && return
-  ( exec 9>/dev/watchdog 2>/dev/null || exit 0
-    while true; do echo V >&9 2>/dev/null || exit 0; sleep 5; done ) 2>/dev/null &
+  [ -n "$WDT_DEV" ] || { echo "OSCARO M5.43 watchdog: no /dev/watchdog[0], kernel boot-enabled ping only" | tee /dev/kmsg; return; }
+  # M5.43: ping with '1', NOT 'V' - V is the magic-close char
+  # (watchdog_dev.c: V sets _WDOG_ALLOW_RELEASE). Old petter wrote V
+  # every 5s, so any fd close disarmed; and if /dev/watchdog was
+  # absent (devtmpfs makes watchdog0, udev makes the symlink) the
+  # petter exited silently. Timeout is 30s default (qcom-wdt.c).
+  ( exec 9>"$WDT_DEV" 2>/dev/null || exit 0
+    trap 'echo V >&9 2>/dev/null; exit 0' TERM INT
+    while true; do echo 1 >&9 2>/dev/null || exit 0; sleep 5; done ) 2>/dev/null &
   WDT_PID=$!
+  echo "OSCARO M5.43 watchdog petting $WDT_DEV pid=$WDT_PID" | tee /dev/kmsg
 }
 stop_wdt() { [ -n "$WDT_PID" ] && kill $WDT_PID 2>/dev/null; WDT_PID=""; sleep 1; }
-[ -e /dev/watchdog ] && start_wdt
-echo "OSCARO M5.14 watchdog single-owner petting" 
+start_wdt
 
 # M5.36 ZAP FIRST: M5.35 dmesg proved race - adreno_load_gpu at
 # 17.34s requested qcom/a615_zap.mdt (-2, gpu hw init failed)
@@ -92,8 +110,21 @@ oscaro_extract_zap() {
   done
   echo "OSCARO M5.42 zap: all split files present" | tee /dev/kmsg
 }
-oscaro_extract_zap
-echo "OSCARO M5.36 zap extract rc=$? uptime=$(cat /proc/uptime)" | tee /dev/kmsg
+# M5.43 GPU A/B GATE: M5.41 (first build where LP fix could actually
+# extract zap) rebooted ~1-2min in, during dmesg replay from root
+# shell. Prime suspect is first-ever zap load / Adreno hw init /
+# msm rebind (M5.39 loading died+reboot was GPU fault; M5.40 zap
+# absent + pixman was stable). Default OFF: no zap extract, no
+# rebind, GPU absent, pixman phosh = proven stable path. If M5.43
+# default still reboots, GPU is exonerated and pstore above says why.
+# Enable GPU test with oscaro.gpu=1 in setup CMDLINE, one word.
+GPU_ENABLE=0
+case " $(cat /proc/cmdline) " in *" oscaro.gpu=1 "*) GPU_ENABLE=1;; esac
+echo "OSCARO M5.43 GPU_ENABLE=$GPU_ENABLE (oscaro.gpu=1 to enable zap/GPU)" | tee /dev/kmsg
+if [ "$GPU_ENABLE" = 1 ]; then
+  oscaro_extract_zap
+  echo "OSCARO M5.36 zap extract rc=$? uptime=$(cat /proc/uptime)" | tee /dev/kmsg
+fi
 
 echo ""
 echo "=================================================="
@@ -222,13 +253,13 @@ cat $LOG
 # metadata helper, loop-mount erofs ro, copy zap. Adreno zap init
 # retries until loaded (a6xx_zap_shader_init static loaded flag), so
 # init-time copy is in time for first GPU use. Read-only throughout.
-[ -f /lib/firmware/qcom/a615_zap.mdt ] || oscaro_extract_zap
+[ "$GPU_ENABLE" = 1 ] && { [ -f /lib/firmware/qcom/a615_zap.mdt ] || oscaro_extract_zap; }
 ls -lh /lib/firmware/qcom/a615_zap.mdt /lib/firmware/qcom/a630_sqe.fw 2>&1
 # M5.36: if DRM probed before zap landed, gpu=NULL for the whole
 # boot (adreno_load_gpu once at bind) and phoc gles2 sticks.
 # Rebind msm once now zap is present, still in initramfs pre-phosh.
 GPU_OK=0
-if [ -f /lib/firmware/qcom/a615_zap.mdt ]; then
+if [ "$GPU_ENABLE" = 1 ] && [ -f /lib/firmware/qcom/a615_zap.mdt ]; then
   if dmesg | grep -q "gpu hw init failed"; then
     echo "OSCARO M5.36 zap present but GPU failed earlier, rebinding msm DRM" | tee /dev/kmsg
     FAILS_BEFORE=$(dmesg | grep -c "gpu hw init failed")
