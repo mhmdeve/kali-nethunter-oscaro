@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.59"
+VER="${KVER}-oscaro-m5.60"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -637,6 +637,17 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "chmod 666.*oscaro-plasma.log" "$f" || { echo "ERROR M5.59 plasma log pre-create missing in $f" >&2; exit 1; }
 done
 echo "M5.59 powerdevil offscreen + crash-loop limit + plasma log OK"
+# M5.60 upower.service failed to start: Type=dbus +
+# ProtectSystem=strict ReadWritePaths=/var/lib/upower,
+# missing state dir kills namespace; polkitd missing.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "upower.service.d/oscaro.conf" "$f" || { echo "ERROR M5.60 upower drop-in missing in $f" >&2; exit 1; }
+  grep -q "StateDirectory=upower" "$f" || { echo "ERROR M5.60 StateDirectory missing in $f" >&2; exit 1; }
+  grep -q "for pkg in bluez powerdevil rfkill upower polkitd" "$f" || { echo "ERROR M5.60 polkitd essential missing in $f" >&2; exit 1; }
+  grep -q "journalctl -b -u upower.service" "$f" || { echo "ERROR M5.60 upower journal diag missing in $f" >&2; exit 1; }
+  grep -q "/sys/class/power_supply" "$f" || { echo "ERROR M5.60 power_supply diag missing in $f" >&2; exit 1; }
+done
+echo "M5.60 upower StateDirectory+polkitd+journal-diag OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -852,7 +863,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract

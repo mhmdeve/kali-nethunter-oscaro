@@ -37,7 +37,7 @@ fi
 # upower named: powerdevil Type=dbus start timed out
 # without it (--no-install-recommends).
 PKGS=(plasma-mobile plasma-workspace kwin-wayland plasma-nm
-      plasma-pa xwayland powerdevil bluez rfkill upower
+      plasma-pa xwayland powerdevil bluez rfkill upower polkitd
       qml6-module-org-kde-kirigami)
 missing=()
 for p in "${PKGS[@]}"; do
@@ -53,7 +53,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PKGS[@]}" || {
   echo "plasma-mobile install failed; trying core Plasma Wayland set" >&2
   apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
-    plasma-workspace kwin-wayland xwayland powerdevil bluez rfkill upower
+    plasma-workspace kwin-wayland xwayland powerdevil bluez rfkill upower polkitd
 }
 # Optional on-screen keyboard, individually, never fatal.
 kb=""
@@ -65,7 +65,7 @@ for p in plasma-keyboard maliit-keyboard; do
 done
 [ -n "$kb" ] && echo "keyboard OK: $kb" || echo "WARN no on-screen keyboard (optional)" >&2
 systemctl enable --now bluetooth.service 2>/dev/null || true
-systemctl enable --now upower.service 2>/dev/null || true
+mkdir -p /var/lib/upower; systemctl daemon-reload 2>/dev/null; systemctl reset-failed upower.service 2>/dev/null; systemctl enable --now upower.service 2>/dev/null || { echo "WARN upower failed: journalctl -b -u upower.service --no-pager | tail -30"; }
 rfkill unblock bluetooth 2>/dev/null || true
 command -v startplasmamobile || command -v startplasma-wayland
 # M5.53 fail loud: black screen if any of these missing.

@@ -214,6 +214,32 @@ ln -sf /lib/systemd/system/bluetooth.service \
 # --no-install-recommends, service timed out (Type=dbus).
 ln -sf /lib/systemd/system/upower.service \
   "$R/etc/systemd/system/multi-user.target.wants/upower.service" 2>/dev/null
+# M5.60 upower.service failed to start (Hamza). Audit:
+# unit Type=dbus BusName=org.freedesktop.UPower,
+# ProtectSystem=strict + ReadWritePaths=/var/lib/upower:
+# missing state dir = namespace setup fails before exec.
+# polkitd never installed (--no-install-recommends).
+# Battery bq27541-0 proven, chargers disabled (no driver)
+# so power_supply has battery only - upower must still run.
+mkdir -p $R/var/lib/upower $R/etc/systemd/system/upower.service.d
+chmod 755 $R/var/lib/upower
+cat > $R/etc/systemd/system/upower.service.d/oscaro.conf <<'EOUP'
+[Unit]
+After=dbus.service systemd-udevd.service
+Wants=dbus.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+StateDirectory=upower
+ExecStartPre=+/bin/mkdir -p /var/lib/upower
+ExecStartPre=+/bin/chown root:root /var/lib/upower
+ProtectSystem=strict
+ReadWritePaths=/var/lib/upower
+ProtectKernelTunables=false
+TimeoutStartSec=60
+Restart=on-failure
+RestartSec=5
+EOUP
 mkdir -p $R/home/kali/.config/systemd/user/default.target.wants
 ln -sf /usr/lib/systemd/user/plasma-powerdevil.service $R/home/kali/.config/systemd/user/default.target.wants/plasma-powerdevil.service 2>/dev/null
 # M5.58 powerdevil start timeout: upstream unit Type=dbus
@@ -337,8 +363,15 @@ done
 echo "== slider chain =="
 id kali; ls -ld /run/user/1000/bus 2>&1
 pgrep -a powerdevil || echo "powerdevil NOT running (slider dead)"
-dpkg -l upower 2>/dev/null | grep '^ii' || echo "MISSING upower (powerdevil timeout): oscaro-fix-bt-brightness"
-systemctl status upower.service --no-pager 2>&1 | head -3
+echo "== upower =="
+dpkg -l upower polkitd 2>/dev/null | grep '^ii' || echo "MISSING upower/polkitd: oscaro-fix-bt-brightness"
+ls -ld /var/lib/upower 2>&1
+systemctl status upower.service dbus.service polkit.service --no-pager 2>&1 | head -25
+busctl status org.freedesktop.UPower 2>&1 | head -5
+upower -e 2>&1; upower -d 2>&1 | head -40
+echo "== power_supply =="; ls /sys/class/power_supply/ 2>&1
+for d in /sys/class/power_supply/*; do [ -e "$d/uevent" ] && echo "-- $d" && grep -E "NAME|TYPE|STATUS|CAPACITY|PRESENT|ONLINE" "$d/uevent"; done
+echo "== upower journal =="; journalctl -b -u upower.service --no-pager 2>&1 | tail -30
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user status plasma-powerdevil.service --no-pager 2>&1 | head -8
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus busctl --user status org.kde.Solid.PowerManagement 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
@@ -370,7 +403,7 @@ apt-get update || echo "WARN apt update failed (clock/index), trying install any
 # org.kde.Solid.PowerManagement) timed out starting without
 # it (--no-install-recommends dropped the Recommends).
 export DEBIAN_FRONTEND=noninteractive
-for pkg in bluez powerdevil rfkill upower; do
+for pkg in bluez powerdevil rfkill upower polkitd; do
   echo "== install $pkg =="
   apt-get install -y --no-install-recommends "$pkg" || {
     echo "WARN $pkg install failed, dpkg configure + retry"
@@ -391,12 +424,25 @@ for pkg in plasma-keyboard maliit-keyboard; do
 done
 [ -n "$kb" ] && echo "keyboard OK: $kb" || echo "WARN no on-screen keyboard installed (optional, BT/slider unaffected)"
 fail=""
-for pkg in bluez powerdevil rfkill upower; do
+for pkg in bluez powerdevil rfkill upower polkitd; do
   dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' || fail="$fail $pkg"
 done
 [ -n "$fail" ] && { echo "ERROR essential still missing:$fail - check date/WiFi, rerun" >&2; exit 1; }
 systemctl enable --now bluetooth.service || { echo "ERROR bluetooth.service failed"; systemctl status bluetooth.service --no-pager; exit 1; }
-systemctl enable --now upower.service || echo "WARN upower.service start failed (powerdevil may time out)"
+mkdir -p /var/lib/upower; chown root:root /var/lib/upower; chmod 755 /var/lib/upower
+systemctl daemon-reload
+systemctl enable --now polkit.service || echo "WARN polkit.service start failed (dbus-activated, may still work)"
+systemctl reset-failed upower.service 2>/dev/null
+if systemctl enable --now upower.service; then
+  echo "upower OK: $(busctl status org.freedesktop.UPower 2>/dev/null | head -1)"
+  upower -e 2>&1
+else
+  echo "ERROR upower.service failed to start:" >&2
+  systemctl status upower.service --no-pager 2>&1 | head -20
+  journalctl -b -u upower.service --no-pager 2>&1 | tail -30
+  ls -ld /var/lib/upower; ls /sys/class/power_supply/ 2>&1
+  exit 1
+fi
 rfkill unblock bluetooth || true
 # Slider backend: powerdevil user service for kali. M5.58
 # drop-in (written every boot) gives Type=dbus start 60s:
