@@ -10,7 +10,11 @@
  * extent num_sectors@0 type@8 target_data@12 target_source@20 (packed,
  * entry 24); block_device first_logical_sector@0.
  * M5.38 bug: descriptors were read at 48/60/84 (inside tables_checksum)
- * and extent data/source at 16/24, so vendor was never found, zap -2. */
+ * and extent data/source at 16/24, so vendor was never found, zap -2.
+ * M5.39 device: still not found, helper stderr went to console only
+ * (not kmsg) so cause invisible in dmesg. M5.40: accept vendor /
+ * vendor_a / vendor_b (lpmake naming varies), scan backup metadata
+ * slots + backup geometry, log every partition name found. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,8 +42,14 @@ int main(int argc, char **argv)
 	}
 	max_size = le32(geo + 40); slot_count = le32(geo + 44);
 	fprintf(stderr, "LP geometry max_size=%u slots=%u\n", max_size, slot_count);
-	for (slot = 0; slot < (int)slot_count && slot < 4; slot++) {
-		off_t moff = 8192 + (off_t)slot * max_size;
+	{ off_t sup_sz = lseek(fd, 0, SEEK_END);
+	for (slot = 0; slot < (int)slot_count * 2 && slot < 8; slot++) {
+		/* primary slots after geometry, backup slots before
+		 * backup geometry at end of super (AOSP liblp) */
+		off_t moff = slot < (int)slot_count
+			? 8192 + (off_t)slot * max_size
+			: sup_sz - 4096 - (off_t)(slot - slot_count + 1) * max_size;
+		if (moff < 8192) continue;
 		unsigned char *tables; uint32_t i, tables_size, header_size;
 		uint32_t p_off,p_num,p_sz,e_off,e_num,e_sz,b_off,b_num,b_sz;
 		if (rd(fd, hdr, sizeof hdr, moff) || le32(hdr) != 0x414c5030U)
@@ -64,7 +74,8 @@ int main(int argc, char **argv)
 			memcpy(name, pe, 36); name[36] = 0;
 			first = le32(pe + 40); num = le32(pe + 44);
 			fprintf(stderr, "part %s extents=%u first=%u\n", name, num, first);
-			is_b = !strcmp(name, "vendor_b");
+			is_b = !strcmp(name, "vendor_b") ? 2 :
+			       !strcmp(name, "vendor") ? 1 : 0;
 			if (strcmp(name, "vendor_a") && !is_b) continue;
 			if (!num || num > MAXEXT || first + num > e_num) continue;
 			for (j = 0; j < num; j++) {
@@ -79,7 +90,7 @@ int main(int argc, char **argv)
 				szs[j] = sectors * 512; total += szs[j];
 			}
 			if (!ok || !total) continue;
-			if (total > best_total || (total == best_total && is_b && !best_b)) {
+			if (total > best_total || (total == best_total && is_b > best_b)) {
 				best_total = total; best_n = num; best_b = is_b;
 				memcpy(best_off, offs, sizeof offs);
 				memcpy(best_sz, szs, sizeof szs);
@@ -88,7 +99,7 @@ int main(int argc, char **argv)
 			}
 		}
 		free(tables);
-	}
+	} }
 	if (!best_n) { fprintf(stderr, "vendor_a/b not found\n"); return 1; }
 	{ int j; for (j = 0; j < best_n; j++)
 		printf("%llu %llu\n", (unsigned long long)best_off[j],

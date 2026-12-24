@@ -51,8 +51,11 @@ oscaro_extract_zap() {
   [ -e "$sup" ] || { echo "OSCARO M5.36 zap: no super partition" | tee /dev/kmsg; return 1; }
   /usr/sbin/oscaro-lp-vendor "$sup" > /tmp/lp-vendor.extents 2>/tmp/lp-vendor.log
   cat /tmp/lp-vendor.log; cat /tmp/lp-vendor.extents
-  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.39 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
-  echo "OSCARO M5.39 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
+  # M5.40: helper log to kmsg too - M5.39 dmesg showed only
+  # "extent not found", cause (geometry/names) was console-only.
+  sed 's/^/OSCARO M5.40 lp: /' /tmp/lp-vendor.log > /dev/kmsg 2>/dev/null
+  [ -s /tmp/lp-vendor.extents ] || { echo "OSCARO M5.40 zap: LP vendor extent not found" | tee /dev/kmsg; return 1; }
+  echo "OSCARO M5.40 zap: vendor extents=$(wc -l < /tmp/lp-vendor.extents)" | tee /dev/kmsg
   VDEV="$sup"; VOFF=0; VSIZE=""
   if [ "$(wc -l < /tmp/lp-vendor.extents)" -gt 1 ]; then
     # multi-extent vendor: concatenate extents to tmpfs image, loop that
@@ -406,7 +409,17 @@ if ! grep -q 'oscaro.noroot' /proc/cmdline; then
       cp /lib/firmware/qcom/a615_zap.* /lib/firmware/qcom/a630_sqe.fw \
         /mnt/root/usr/lib/firmware/qcom/ 2>/dev/null
       ls -lh /mnt/root/usr/lib/firmware/qcom/a615_zap.mdt 2>&1
-      if [ "$GPU_OK" = 1 ]; then echo ok > /mnt/root/etc/oscaro-gpu-ok; else rm -f /mnt/root/etc/oscaro-gpu-ok; fi
+      if [ "$GPU_OK" = 1 ]; then echo ok > /mnt/root/etc/oscaro-gpu-ok; rm -f /mnt/root/etc/udev/rules.d/99-oscaro-no-gpu.rules
+      else
+        rm -f /mnt/root/etc/oscaro-gpu-ok
+        # M5.40 loading died/reboot: zap absent, phoc pixman still
+        # opened render node -> adreno_load_gpu -2, gpu fault,
+        # hangcheck. Block renderD128 until zap proven.
+        mkdir -p /mnt/root/etc/udev/rules.d
+        printf 'KERNEL=="renderD128", MODE="0000"\n' > /mnt/root/etc/udev/rules.d/99-oscaro-no-gpu.rules
+        chmod 000 /dev/dri/renderD128 2>/dev/null
+        echo "OSCARO M5.40 GPU absent: renderD128 blocked" | tee /dev/kmsg
+      fi
       ls -l /mnt/root/etc/oscaro-gpu-ok 2>&1
       # Modem/WLAN fw into rootfs too: remoteproc autostart fires again
       # under systemd where initramfs /lib/firmware is gone (native M5.14
@@ -518,8 +531,8 @@ mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
 # M5.36: zap/GPU absent -> llvmpipe fallback, never stick phosh.
 if [ ! -f /etc/oscaro-gpu-ok ]; then
-  echo "OSCARO M5.39 GPU absent, pixman fallback (gles2 opened GPU, fault storm)"
-  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+  echo "OSCARO M5.40 GPU absent, pixman fallback, render node blocked"
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
 fi
 # glycin bwrap svg loader exit1 crashes phosh. GDK_PIXBUF_DISABLE_GLYCIN
 # does not exist (M5.14 mistake); libglycin 4.0.5 honours this exact var.
