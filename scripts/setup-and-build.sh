@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.51"
+VER="${KVER}-oscaro-m5.52"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -522,9 +522,18 @@ grep -q "swctrl-gpios = <&tlmm 69" "$KDTS" || {
   echo "ERROR M5.50 BT swctrl-gpios missing in DTS" >&2; exit 1; }
 if grep -q "enable-gpios = <&tlmm 69" "$KDTS"; then
   echo "ERROR M5.50 BT gpio69 still enable-gpios (SW_CTRL held low)" >&2; exit 1; fi
-grep -A6 "pm6125_s5: s5" "$KDTS" | grep -q "regulator-always-on" || {
-  echo "ERROR M5.50 S5A BT SMPS not always-on in DTS" >&2; exit 1; }
+# M5.52: old grep -A6 window ended before regulator-always-on
+# (5-line comment + min/max in between) -> false ERROR on
+# Hamza build, DTS was correct. Parse whole s5 block instead.
+S5BLK="$(awk '/pm6125_s5: s5 \{/{f=1} f{print} f&&/^\t\t\};/{exit}' "$KDTS")"
+for want in "regulator-min-microvolt = <984000>" \
+            "regulator-max-microvolt = <984000>" \
+            "regulator-always-on" "regulator-boot-on"; do
+  printf '%s\n' "$S5BLK" | grep -qF "$want" || {
+    echo "ERROR M5.52 S5A BT SMPS missing '$want' in DTS s5 block" >&2; exit 1; }
+done
 echo "M5.50 BT swctrl+S5A OK"
+echo "M5.52 S5A assert block-parse OK"
 grep -q "BACKLIGHT_PLATFORM" "$REPO/patches/m5/panel-ilitek-ili7807s.c" || {
   echo "ERROR M5.50 panel backlight not PLATFORM" >&2; exit 1; }
 grep -q "powerdevil bluez rfkill" "$REPO/scripts/install-kde-plasma.sh" || {
@@ -755,7 +764,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
