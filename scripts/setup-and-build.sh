@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.55"
+VER="${KVER}-oscaro-m5.56"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -577,8 +577,18 @@ echo "M5.54 usb-internet phone->PC NAT OK"
 # 32k sleep clock (hci_qca susclk); panel bl write now re-asserts
 # WRCTRLD 0x2c + readback log; helpers verbose + one-command
 # daemon install (bluez/powerdevil omitted by manual apt line).
-grep -A3 "swctrl-gpios" "$KDTS" | grep -q "clocks = <&sleep_clk>" || {
-  echo "ERROR M5.55 BT sleep_clk missing in DTS" >&2; exit 1; }
+# M5.56: old grep -A3 window ended one line before clocks
+# (3-line comment between swctrl-gpios and clocks) -> false
+# ERROR on Hamza build, DTS was correct. Parse whole
+# bluetooth block instead (same fix as M5.52 S5A).
+BTBLK="$(awk '/^\tbluetooth \{/{f=1} f{print} f&&/^\t\};/{exit}' "$KDTS")"
+for want in 'compatible = "qcom,wcn3990-bt"' \
+            "swctrl-gpios = <&tlmm 69" \
+            "clocks = <&sleep_clk>"; do
+  printf '%s\n' "$BTBLK" | grep -qF "$want" || {
+    echo "ERROR M5.55 BT missing '$want' in DTS bluetooth block" >&2; exit 1; }
+done
+echo "M5.56 BT sleep_clk assert block-parse OK"
 grep -q "MIPI_DCS_GET_DISPLAY_BRIGHTNESS" "$REPO/patches/m5/panel-ilitek-ili7807s.c" || {
   echo "ERROR M5.55 panel bl readback missing" >&2; exit 1; }
 for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
@@ -803,7 +813,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
