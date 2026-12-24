@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Setup tools and build the oscaro NetHunter Pro M5.16 images natively.
+# Setup tools and build the oscaro NetHunter Pro M5.17 images natively.
 #
 #   bash scripts/setup-and-build.sh              # setup + INCREMENTAL build (default, reuses kernel/busybox/rootfs)
 #   bash scripts/setup-and-build.sh --clean      # ONLY way to clean: wipe src/ and out/ first
@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.16"
+VER="${KVER}-oscaro-m5.17"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -97,7 +97,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.16.config)"
+log "Configuring kernel (oscaro-m5.17.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -181,16 +181,29 @@ done
 fetch_fw "$REGDB/regulatory.db" regulatory.db
 fetch_fw "$REGDB/regulatory.db.p7s" regulatory.db.p7s
 ls -l "$ROOT/lib/firmware/regulatory.db" "$ROOT/lib/firmware/qcom/a630_sqe.fw"
-# Touch headfile fw (proprietary, extracted locally, never in git):
-# python3 scripts/extract-touch-fw.py <oscar-21707-tp.dtsi>
-if [ -f "$FWCACHE/ilitek/AB258_DS_ILI001.bin" ]; then
-  mkdir -p "$ROOT/lib/firmware/ilitek"
-  copy_if_changed "$FWCACHE/ilitek/AB258_DS_ILI001.bin" \
-    "$ROOT/lib/firmware/ilitek/AB258_DS_ILI001.bin"
-  echo "touch fw: AB258_DS_ILI001.bin in initramfs"
-else
-  echo "WARN touch fw missing: run scripts/extract-touch-fw.py (see docs/HARDWARE-MAP.md)"
+# Touch headfile fw (proprietary, extracted locally, never in git).
+# Automatic: fetch oscar-21707-tp.dtsi from OnePlusOSS once, cache it
+# and the extracted blob under src/firmware-cache/ (gitignored via
+# src/), re-extract + CRC-verify on every build when the dtsi is
+# cached. Fail loud: a build without touch fw is a broken build.
+TP_DTSI="$FWCACHE/oscar-21707-tp.dtsi"
+TP_BIN="$FWCACHE/ilitek/AB258_DS_ILI001.bin"
+if [ ! -s "$TP_DTSI" ] && [ ! -s "$TP_BIN" ]; then
+  log "Fetching touch firmware source (OnePlusOSS oscar-21707-tp.dtsi)"
+  curl -fsL "https://raw.githubusercontent.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm6375/oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g/vendor/qcom/proprietary/devicetree/oscar/oscar-21707-tp.dtsi" \
+    -o "$TP_DTSI.tmp" || { echo "ERROR touch fw dtsi download failed" >&2; exit 1; }
+  mv "$TP_DTSI.tmp" "$TP_DTSI"
 fi
+if [ -s "$TP_DTSI" ]; then
+  python3 "$REPO/scripts/extract-touch-fw.py" "$TP_DTSI" "$FWCACHE" || {
+    echo "ERROR touch fw extraction/CRC verify failed" >&2; exit 1; }
+fi
+[ -s "$TP_BIN" ] || { echo "ERROR touch fw missing: $TP_BIN" >&2; exit 1; }
+[ "$(stat -c%s "$TP_BIN")" = "139520" ] || {
+  echo "ERROR touch fw size $(stat -c%s "$TP_BIN") != 139520" >&2; exit 1; }
+mkdir -p "$ROOT/lib/firmware/ilitek"
+copy_if_changed "$TP_BIN" "$ROOT/lib/firmware/ilitek/AB258_DS_ILI001.bin"
+echo "touch fw: AB258_DS_ILI001.bin (139520 bytes) in initramfs"
 # Modem daemons rmtfs+tqftpserv (linux-msm) + oscaro-lp-vendor: build
 # static arm64 from source, cached in src/. Previously only copied from
 # PATH with a warn -> native build had none, modem never started in
@@ -239,7 +252,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.16.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.17.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned

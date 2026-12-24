@@ -18,42 +18,65 @@ protocol-level items are marked unknown, not guessed.
   (:284-290). PPS in standard on-command via vendor page 0x17 reg 0x20
   (:121-136): DSC1.1, convert_rgb=1 (PPS[4]=0x30), pic 1080x2412.
   Packed PPS from our driver config verified byte-identical 128/128;
-  msm host forces encoder convert_rgb=1 too. Magenta is therefore
-  decoder PPS *selection*, not PPS values: M5.16 sends verbatim vendor
-  PPS + compression selector 1 (il79900a precedent), was selector 0.
-  If still magenta: move PPS after display-on, then drop soft-slice
-  MULTIPLEX bit, then `oscaro-color-bars` photo decides transform.
+  msm host forces encoder convert_rgb=1 too, and its RC recompute
+  yields downstream exact values (final_offset 4336, nfl 2235,
+  slice_bpg 2170, scale_inc 287, dec_delay 526 — recomputed
+  2026-12-24, stale 4300 claim dropped). Magenta is therefore
+  decoder PPS *selection/latching*, not PPS values: M5.16 verbatim
+  vendor PPS + selector 1 still pink, plus flickering color boxes
+  in detailed background, flat white text/spinner white, video wake
+  OK. M5.17 moves PPS+compression after display-on, LP (oplus
+  on-command :163-239 has no PPS — downstream host sends it after
+  panel enable; bl-dsc-cmd-state LP :314; sw43408 precedent).
+  If still magenta/flicker: drop soft-slice MULTIPLEX bit
+  (invented M5.9, upstream sets it only for DSC merge topology),
+  then `oscaro-color-bars` photo decides transform.
 - Two on-commands: `qcom,mdss-dsi-on-command` (with vendor PPS) and
   `qcom,oplus-mdss-dsi-on-command` (no PPS; our driver base + inserted PPS).
 - State: Phosh lockscreen full-width (M5.14+), magenta, jerky llvmpipe
   (GPU/GMU disabled, zap missing). Power locks, wake unproven —
   prepare/unprepare now log to dmesg for wake trace.
 
-## Touch — Ilitek ILI7807S SPI (IRQ 0)
+## Touch — Ilitek ILI7807S SPI (full driver, device test pending)
 
 - Overlay-common:614-673: `ilitek,ili7807s@1` qupv3_se2_spi, 15 MHz,
   reset gpio21, irq gpio22, cs gpio57, 10 touches, tx-rx 16x36,
   panel coords 4320x9648, display 1080x2412, incell.
-  Alternate td4377@0 9.6 MHz same wiring (fitted IC unconfirmed).
-- M5.16 fixes vs M5.15: reset polarity ACTIVE_HIGH (overlay reset-gpio
-  flags 0 :622, poweron pinctrl output-low :266-278; M5.15 ACTIVE_LOW
-  held IC in reset), SPI gpio46 qup02 mux added (was 45/56/57 only,
-  overlay :427-468), irq gpio level logged correctly.
-- Firmware extracted+CRC-verified 2026-12-24: ilitek@1
-  firmware-data-0 = 139520 bytes, crc32 `4151335b`, sha256
-  `1c0f9a4c...d6a4b`; synaptics@0 (td4377 alt) = 153759 bytes,
-  crc32 `3d38a026`. `scripts/extract-touch-fw.py <tp.dtsi>`
-  extracts to `src/firmware-cache/` (never commit blobs); build
-  copies ilitek blob into initramfs `lib/firmware/ilitek/`.
-  Driver loads+CRC-checks it and registers a drm_panel_follower
-  (panel_prepared: reset+fw load, unpreparing: assert reset) per
-  `lcd_trigger_load_tp_fw_support`. Upload protocol still unknown.
-- Still missing/unknown: firmware upload protocol, `noflash_support`
-  + `fw_update_in_probe_with_headfile` + `lcd_trigger_load_tp_fw_support`
-  (:640,663,669-670) — IC likely needs FW upload (blob in
-  oscar-21707-tp.dtsi, do not commit) before it reports/IRQ. SPI mode,
-  report format, IRQ trigger (overlay interrupts=<22 0x0>) unknown.
-  Touch power = panel rails (incell, no supplies in touch node).
+  Alternate td4377@0 9.6 MHz same wiring (fitted IC unconfirmed;
+  driver now reads chip PID and fails loud if not 0x7807).
+- Downstream driver found 2026-12-24 in OnePlusOSS
+  `android_kernel_modules_and_devicetree_oneplus_sm6375` branch
+  `oneplus/sm6375_u_14.0.0_nord_ce_2_lite_5g`,
+  `vendor/oplus/kernel/touchpanel/oplus_touchscreen_v2/ilitek/ilitek7807s/`
+  (the msm-5.4 repo only has a symlink to it). Protocol, all traced
+  file:line in the driver header: SPI mode 0, effective 10 MHz
+  (freq[SPI_CLK=9] overrides DT 15 MHz), write `[82 len_be16 payload]`,
+  read `[83 0..]` ACK 0xA3 at rx[1] payload rx[3..], ICE mode for
+  chip-ID/IRAM, IRQ falling (irq-gpio flags 0x2002), reset physical
+  active-low 1/5/10 ms (M5.16 ACTIVE_HIGH held IC in reset = IRQ 0;
+  DTS fixed back to ACTIVE_LOW).
+- No-flash: AP firmware host-downloaded to IRAM on every panel
+  power-on (`lcd_trigger_load_tp_fw_support` -> drm_panel_follower
+  re-upload; unprepare = sleep-deep cmd + assert reset). Blob
+  AB258_DS_ILI001 139520 B crc32 `4151335b` is an ILI container:
+  AP 81920 B -> IRAM 0, DATA 8192 B -> 0x20900, TUNING 512 B ->
+  0x20700 (MP/GESTURE blocks not uploaded in AP mode), per-block
+  MSB-CRC32 + HW DMA CRC verify, code reset 0x40040=0xAE.
+  Core 1.6.0.0, protocol 5.6.0, report-by-pixel.
+- Report: 72 B id 0x5B, 10x5 B points at offset 3 (x/y be16 panel
+  pixels, major), negated-sum checksum; scaled to 1080x2412 input.
+  43 B id 0x5A low-res format decoded as fallback.
+- Build is automatic: `setup-and-build.sh` fetches
+  `oscar-21707-tp.dtsi` from OnePlusOSS once into
+  `src/firmware-cache/` (gitignored), runs
+  `scripts/extract-touch-fw.py` (CRC-verified) every build, puts
+  the blob in initramfs `lib/firmware/ilitek/`, fails loud if
+  missing. Just `git pull && bash scripts/build-and-flash.sh`.
+  Never commit the blob/dtsi.
+- Unproven until Hamza tests: chip PID answer, DMA CRC pass,
+  info-query INT pulses, first report id/checksum, coordinate
+  orientation/scale, wake re-upload. Debug: `dmesg | grep -i ili7807`,
+  `/sys/kernel/debug/ili7807s/status`, `reload_fw`, `trigger_read`.
 
 ## Keys — exact mapping (21707)
 

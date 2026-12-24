@@ -407,12 +407,13 @@
 		 * pinctrl + irq-gpios + wakeup-source. */
 		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
-		/* M5.16 OnePlusOSS exact: reset-gpio=<&tlmm 21 0x00>
-		 * (overlay-common:622, flags 0 = ACTIVE_HIGH) and
-		 * ts_reset poweron = output-low (:266-278). M5.15 had
-		 * ACTIVE_LOW, so driver reset left gpio21 physical
-		 * HIGH = IC held in reset, IRQ count 0. */
-		reset-gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+		/* Reset is physical active-low: downstream ili_tp_reset()
+		 * drives gpio21 1(1ms)->0(5ms)->1(10ms) and power-off
+		 * holds it low (ili7807s_qcom.c:2414-2424,2580-2590);
+		 * overlay poweron pinctrl output-low = held in reset
+		 * until the driver pulses it. M5.16 ACTIVE_HIGH left
+		 * gpio21 physical LOW = IC held in reset, IRQ count 0. */
+		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active &ts_spi_active>;
 		wakeup-source;
@@ -420,6 +421,9 @@
 		firmware-name = "ilitek/AB258_DS_ILI001.bin";
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2412>;
+		/* overlay-common:630-636: FW reports panel pixels */
+		touchpanel,panel-coords = <4320 9648>;
+		touchpanel,display-coords = <1080 2412>;
 	};
 };
 

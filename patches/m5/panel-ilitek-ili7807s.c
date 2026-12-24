@@ -292,25 +292,31 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
 	ili7807s_init_pre_pps(&ctx);
+	ili7807s_init_post_pps(&ctx);
 
 	/*
-	 * M5.15 color: downstream sends DSC PPS via vendor page 0x17
-	 * reg 0x20 (panel dtsi on-command: FF 78 07 17, 20 + 5 zero
-	 * bytes + 128B PPS: 11 00 00 89 30 80 09 6C 04 38 00 0C 02 1C
-	 * 02 1C 02 00 02 0E 00 20 01 1F 00 07 00 0C 08 BB 08 7A 18 00
-	 * 10 F0 03 0C 20 00 06 0B 0B 33 ... convert_rgb=1 in PPS[4]=0x30,
-	 * bpp 8, slice 540x12). We only sent standard DSI PPS 0x0A;
-	 * Ilitek decoder may ignore it and use OTP defaults (magenta,
-	 * green missing, white text OK). Send vendor PPS verbatim
-	 * first, then standard PPS + compression mode as before.
+	 * DSC PPS after display-on (0x29, end of init_post_pps), LP.
+	 * The oplus on-command this driver ports (panel dtsi:163-239)
+	 * carries no PPS at all: downstream host sends PPS +
+	 * compression mode itself, after panel enable, in LP
+	 * (qcom,bl-dsc-cmd-state = "dsi_lp_mode", panel dtsi:314).
+	 * M5.15/M5.16 inserted PPS between sleep-out and the
+	 * post-PPS regs (pages 0x0e/0x0c/0x1e/0x0b/0x02, GRAM
+	 * arbiter reset 0xbd=0x01 panel dtsi:234-235, display-on
+	 * :237-238) and lockscreen stayed pink/magenta with
+	 * flickering color boxes in the detailed background while
+	 * flat white text/spinner stayed white: decoder apparently
+	 * not latching that PPS (OTP PPS instead: convert_rgb /
+	 * slice / RC mismatch corrupts detail, flat areas pass).
+	 * Send PPS last, like panel-lg-sw43408.c PPS+compression
+	 * after display-on. Vendor page 0x17 reg 0x20 verbatim
+	 * (panel dtsi:121-136, convert_rgb=1 PPS[4]=0x30, slice
+	 * 540x12, 8bpp) first, then standard PPS 0x0a (packed
+	 * byte-identical: host RC recompute yields downstream
+	 * final_offset 4336, nfl 2235, slice_bpg 2170, scale_inc
+	 * 287, dec_delay 526) + compression selector 1, like
+	 * il79900a vendor-page PPS (panel-ilitek-ili9882t.c).
 	 */
-	/* M5.16: verbatim downstream vendor PPS (panel dtsi:121-136)
-	 * + compression selector 1, like il79900a vendor-page PPS
-	 * (panel-ilitek-ili9882t.c:518-555). M5.15 generated PPS was
-	 * RC-mutated by dsi_host (final_offset 4336->4300) and used
-	 * selector 0; decoder may select OTP PPS0 and decode YCoCg
-	 * as RGB = magenta. PPS pack itself verified byte-identical
-	 * to downstream, convert_rgb=1 both sides. */
 	{
 		static const u8 vendor_pps[] = {
 			0x20, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -335,12 +341,12 @@ static int ili7807s_panel_prepare(struct drm_panel *panel)
 		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x17);
 		mipi_dsi_dcs_write_buffer_multi(&ctx, vendor_pps,
 						sizeof(vendor_pps));
+		/* post-panel-on command: back to page 0 (panel dtsi:245-247) */
+		mipi_dsi_dcs_write_seq_multi(&ctx, 0xff, 0x78, 0x07, 0x00);
 	}
 	mipi_dsi_picture_parameter_set_multi(&ctx, &pps);
 	mipi_dsi_compression_mode_ext_multi(&ctx, true,
 					    MIPI_DSI_COMPRESSION_DSC, 1);
-
-	ili7807s_init_post_pps(&ctx);
 
 	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
