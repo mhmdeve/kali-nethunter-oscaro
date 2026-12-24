@@ -63,7 +63,13 @@ Plasma session environment (in `oscaro-plasma-session`):
 `LIBSEAT_BACKEND=seatd`, `QT_QPA_PLATFORM=wayland`,
 `PLASMA_PLATFORM=phone:handset`,
 `PLASMA_DEFAULT_SHELL=org.kde.plasma.mobileshell`,
-log at `/var/log/oscaro-plasma.log`.
+`KWIN_DRM_DEVICES=/dev/dri/card1` (M5.53: card0 is the
+Adreno GPU-only card with no connector; KWin on card0 =
+black panel, card1 is DPU+DSI like phoc), log at
+`/var/log/oscaro-plasma.log`. On Plasma exit, missing core
+packages, or plasmashell not up in 30s, session falls back
+to Phosh instead of staying black; backlight 0 is restored
+to 80% at start.
 
 ## 4. First Plasma boot checklist
 
@@ -79,8 +85,10 @@ log at `/var/log/oscaro-plasma.log`.
 ## 5. Troubleshooting
 
 - Black screen after switch: ssh/serial in,
-  `oscaro-session phosh`, check plasma log. Service
-  restarts automatically (Restart=always).
+  `oscaro-session phosh`, then
+  `grep -iE "KWIN_DRM|backlight|WARN|ERROR|exited|plasmashell" /var/log/oscaro-plasma.log`.
+  M5.53 pins KWin to card1 and falls back to Phosh on
+  Plasma exit, so black-forever should not happen.
 - Plasma desktop shell instead of mobile shell:
   `startplasmamobile` missing -> reinstall plasma-mobile.
 - Slow/flicker: GPU not bound; check

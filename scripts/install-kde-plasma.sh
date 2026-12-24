@@ -52,6 +52,14 @@ apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PKGS[@]}" || {
 systemctl enable --now bluetooth.service 2>/dev/null || true
 rfkill unblock bluetooth 2>/dev/null || true
 command -v startplasmamobile || command -v startplasma-wayland
+# M5.53 fail loud: black screen if any of these missing.
+for c in kwin_wayland plasmashell maliit-keyboard; do
+  command -v "$c" >/dev/null 2>&1 || { echo "ERROR $c missing after install" >&2; exit 1; }
+done
+for p in powerdevil bluez; do
+  dpkg -s "$p" >/dev/null 2>&1 || { echo "ERROR package $p missing after install" >&2; exit 1; }
+done
+echo "plasma verify OK: startplasmamobile kwin_wayland plasmashell maliit-keyboard powerdevil bluez"
 ls /sys/class/bluetooth/ 2>/dev/null; bluetoothctl show 2>/dev/null | head -5 || true
 echo "KDE Plasma installed. Switch: oscaro-session plasma"
 echo "Back to Phosh:              oscaro-session phosh"

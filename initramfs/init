@@ -785,23 +785,75 @@ EOS
       # Default phosh; /etc/oscaro-session selects phosh|plasma.
       cat > /mnt/root/usr/local/sbin/oscaro-plasma-session <<'EOK'
 #!/bin/sh
+# M5.53 black-screen fix. Plasma ran once (2026-12-24 photo),
+# then black on re-switch. Causes fixed here:
+# 1. KWin had no DRM device pinned: two cards exist (card0 =
+#    Adreno GPU-only, no connector; card1 = DPU+DSI panel, the
+#    card phoc uses via WLR_DRM_DEVICES). KWin picking card0 =
+#    running compositor, black panel. Pin KWIN_DRM_DEVICES.
+# 2. exec startplasmamobile: if it exited, service Restart hit
+#    StartLimitBurst and stayed dead/black, no fallback. Now
+#    capture rc, log it, fall back to phosh, never black.
+# 3. Backlight left 0 by powerdevil blank/dim = black but
+#    running. Restore 80% if 0 at session start.
+# 4. Missing maliit/powerdevil only warned in log (keyboard/
+#    power), missing core (kwin/plasmashell) = phosh fallback.
 exec >>/var/log/oscaro-plasma.log 2>&1
-echo "=== plasma start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
+echo "=== plasma start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1; id
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE DESKTOP_SESSION=plasma
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+rm -f "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null
 export LIBSEAT_BACKEND=seatd QT_QPA_PLATFORM=wayland QT_QPA_PLATFORMTHEME=KDE
 export PLASMA_PLATFORM=phone:handset PLASMA_DEFAULT_SHELL=org.kde.plasma.mobileshell
-export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
-# GPU: freedreno hardware (M5.35); no LIBGL_ALWAYS_SOFTWARE.
-if command -v startplasmamobile >/dev/null 2>&1; then
-  exec dbus-run-session -- startplasmamobile
-elif command -v startplasma-wayland >/dev/null 2>&1; then
-  exec dbus-run-session -- startplasma-wayland
-else
-  echo "ERROR Plasma not installed: run install-kde-plasma.sh, falling back to phosh"
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks EGL_PLATFORM=wayland
+export KWIN_DRM_DEVICES=/dev/dri/card1
+echo "KWIN_DRM_DEVICES=$KWIN_DRM_DEVICES LIBSEAT_BACKEND=$LIBSEAT_BACKEND"
+# GPU absent (zap failed): software GL, never hang on adreno.
+if [ ! -f /etc/oscaro-gpu-ok ]; then
+  echo "OSCARO M5.53 GPU absent, llvmpipe fallback for plasma"
+  export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+fi
+for b in /sys/class/backlight/*; do
+  [ -e "$b/max_brightness" ] || continue
+  max=$(cat "$b/max_brightness"); cur=$(cat "$b/brightness")
+  echo "backlight $b cur=$cur max=$max"
+  if [ "$cur" = 0 ] && [ "$max" -gt 0 ]; then
+    echo $((max*80/100)) > "$b/brightness" 2>/dev/null && echo "backlight was 0, set 80%"
+  fi
+done
+missing=""
+for c in kwin_wayland plasmashell; do
+  command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
+done
+command -v startplasmamobile >/dev/null 2>&1 || command -v startplasma-wayland >/dev/null 2>&1 || missing="$missing startplasmamobile"
+for c in maliit-keyboard powerdevil; do
+  command -v "$c" >/dev/null 2>&1 || echo "WARN $c missing: apt install -y maliit-keyboard powerdevil bluez rfkill"
+done
+if [ -n "$missing" ]; then
+  echo "ERROR Plasma core missing:$missing - run install-kde-plasma.sh, falling back to phosh"
   exec /usr/local/sbin/oscaro-phosh-debug
 fi
+# Watchdog: kwin up but plasmashell never appears = black.
+# Kill kwin so session exits and phosh fallback below runs.
+if command -v pgrep >/dev/null 2>&1; then
+  ( sleep 30
+    if ! pgrep -x plasmashell >/dev/null 2>&1; then
+      echo "ERROR plasmashell not running after 30s, killing kwin for phosh fallback"
+      pkill -x kwin_wayland 2>/dev/null; pkill -f startplasmamobile 2>/dev/null
+    else
+      echo "plasmashell running OK"
+    fi ) &
+fi
+START=$(date +%s)
+if command -v startplasmamobile >/dev/null 2>&1; then
+  dbus-run-session -- startplasmamobile; RC=$?
+else
+  dbus-run-session -- startplasma-wayland; RC=$?
+fi
+echo "=== plasma exited rc=$RC after $(( $(date +%s) - START ))s $(date), falling back to phosh ==="
+sync
+exec /usr/local/sbin/oscaro-phosh-debug
 EOK
       cat > /mnt/root/usr/local/sbin/oscaro-session-launcher <<'EOL2'
 #!/bin/sh
