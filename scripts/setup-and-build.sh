@@ -111,6 +111,7 @@ else:
 PYEOF
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/synaptics-td4377-spi.c" "$K/drivers/input/touchscreen/"
+copy_if_changed "$REPO/patches/m5/synaptics-td4377-protocol.h" "$K/drivers/input/touchscreen/"
 # M5.19: touch IC is NT36672C (cmdline tp_nt36672c_tm), Ilitek driver
 # replaced. Existing incremental trees already carry the old
 # Kconfig/Makefile symbol and the patch above is skipped there --
