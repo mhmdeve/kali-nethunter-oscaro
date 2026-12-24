@@ -544,6 +544,17 @@ EOW
       chmod 755 /mnt/root/usr/local/sbin/oscaro-wifi
       ln -sf /usr/local/sbin/oscaro-wifi /mnt/root/usr/local/bin/oscaro-wifi 2>/dev/null
       mkdir -p /mnt/root/usr/local/bin; ln -sf /usr/local/sbin/oscaro-wifi /mnt/root/usr/local/bin/oscaro-wifi
+      # Kali apt fix every boot: mirror + sandbox + clock.
+      # Phone RTC behind real time -> apt rejects InRelease
+      # "Not live until ..." and uses stale indexes (packages
+      # look missing). Date checks off (signatures still
+      # verified) + NTP enabled so clock also self-corrects.
+      mkdir -p /mnt/root/etc/apt/apt.conf.d /mnt/root/etc/systemd/system/multi-user.target.wants
+      printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > /mnt/root/etc/apt/sources.list
+      printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > /mnt/root/etc/apt/apt.conf.d/99oscaro
+      ln -sf /lib/systemd/system/systemd-timesyncd.service /mnt/root/etc/systemd/system/multi-user.target.wants/systemd-timesyncd.service 2>/dev/null
+      rm -f /mnt/root/etc/systemd/system/systemd-timesyncd.service
+      echo "apt fix: $(cat /mnt/root/etc/apt/sources.list)"; cat /mnt/root/etc/apt/apt.conf.d/99oscaro
       ls -l /mnt/root/usr/local/sbin/rmtfs /mnt/root/usr/local/sbin/tqftpserv 2>&1
       # Glycin sandbox off for every session, not just phosh service
       mkdir -p /mnt/root/etc/environment.d

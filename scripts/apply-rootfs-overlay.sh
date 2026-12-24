@@ -4,7 +4,11 @@ R="$1"
 # mirror + apt sandbox
 printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > "$R/etc/apt/sources.list"
 mkdir -p "$R/etc/apt/apt.conf.d"
-printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\n' > "$R/etc/apt/apt.conf.d/99oscaro"
+printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > "$R/etc/apt/apt.conf.d/99oscaro"
+# clock: NTP on (RTC behind -> apt InRelease "Not live until")
+mkdir -p "$R/etc/systemd/system/multi-user.target.wants"
+ln -sf /lib/systemd/system/systemd-timesyncd.service "$R/etc/systemd/system/multi-user.target.wants/systemd-timesyncd.service"
+rm -f "$R/etc/systemd/system/systemd-timesyncd.service"
 printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$R/etc/resolv.conf"; chmod 644 "$R/etc/resolv.conf"
 sed -i '/hatch-egress-proxy/d' "$R/etc/hosts" || true
 rm -f "$R/etc/ld.so.preload" "$R/usr/bin/qemu-aarch64-static"
