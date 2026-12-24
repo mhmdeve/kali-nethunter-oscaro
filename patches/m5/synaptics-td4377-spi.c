@@ -525,6 +525,10 @@ static int td_parse_fw(const struct firmware *fw, struct td_area *app,
 	if (fw->size < 8 || get_unaligned_le32(fw->data) != 0x4818472b)
 		return -EINVAL;
 	n = get_unaligned_le32(fw->data + 4);
+	/* The offset table contains n little-endian u32 entries. */
+	if (n > (fw->size - 8) / sizeof(u32))
+		return -EINVAL;
+
 	memset(app, 0, sizeof(*app));
 	memset(cfg, 0, sizeof(*cfg));
 	memset(disp, 0, sizeof(*disp));
@@ -533,10 +537,9 @@ static int td_parse_fw(const struct firmware *fw, struct td_area *app,
 		const u8 *d;
 		char id[17];
 
-		if (8 + i * 4 + 4 > fw->size)
-			return -EINVAL;
-		off = get_unaligned_le32(fw->data + 8 + i * 4);
-		if (off + 36 > fw->size)
+		off = get_unaligned_le32(fw->data + 8 + i * sizeof(u32));
+		/* Subtract before comparing to avoid offset + header overflow. */
+		if (off > fw->size || fw->size - off < 36)
 			return -EINVAL;
 		d = fw->data + off;
 		if (get_unaligned_le32(d) != 0x7c05e516)
@@ -545,7 +548,7 @@ static int td_parse_fw(const struct firmware *fw, struct td_area *app,
 		id[16] = 0;
 		len = get_unaligned_le32(d + 28);
 		crc = get_unaligned_le32(d + 32);
-		if (off + 36 + len > fw->size)
+		if (len > fw->size - off - 36)
 			return -EINVAL;
 		/* zeroflash_parse_fw_image: crc32(~0, content, len) ^ ~0 */
 		if ((crc32(~0, d + 36, len) ^ ~0) != crc)
