@@ -138,6 +138,19 @@
 	};
 };
 
+/* M5.66 RTC: OnePlusOSS holi-pmic-overlay-pm6125 sets
+ * pmk8350_rtc interrupts <6 0x62 1>; downstream pmk8350.dtsi
+ * rtc@6100 qcom,pmk8350-rtc. Mainline pmk8350.dtsi ships it
+ * disabled, board must enable (pdx225 same trio does).
+ * PM6125 rtc@6000 ctrl 0x6046 write is TZ-disallowed on
+ * device (probe -1), disable it so pmk8350 is rtc0. */
+&pmk8350_rtc {
+	status = "okay";
+};
+&pm6125_rtc {
+	status = "disabled";
+};
+
 &pon_pwrkey {
 	/* M5.15: power locks but no wake; pon irq must be wakeup source */
 	wakeup-source;

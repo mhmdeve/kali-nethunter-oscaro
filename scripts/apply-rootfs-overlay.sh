@@ -2,6 +2,8 @@
 set -euo pipefail
 R="$1"
 # mirror + apt sandbox
+mkdir -p "$R/var/lib/dpkg" "$R/var/cache/apt/archives/partial" "$R/var/lib/apt/lists/partial" "$R/var/lib/systemd/timesync"
+touch "$R/var/lib/dpkg/lock-frontend" "$R/var/lib/dpkg/lock"
 printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > "$R/etc/apt/sources.list"
 mkdir -p "$R/etc/apt/apt.conf.d"
 printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > "$R/etc/apt/apt.conf.d/99oscaro"
@@ -523,6 +525,16 @@ cat > "$R/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
 # existing indexes, verify every package, fail loud at end.
 [ "$(id -u)" = 0 ] || { echo "ERROR run as root" >&2; exit 1; }
 echo "date: $(date -u)"; timedatectl set-ntp true 2>/dev/null
+# M5.66 clock first: sqv rejects InRelease "Not live until"
+# when RTC behind; Check-Date=false does not stop sqv.
+# Set clock from HTTP Date header, persist to RTC.
+mkdir -p /var/lib/dpkg /var/cache/apt/archives/partial /var/lib/apt/lists/partial
+touch /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock
+for url in http://kali.download/kali/dists/kali-rolling/InRelease http://deb.debian.org/debian/dists/bookworm/InRelease; do
+  hdr=$(wget -q -S --spider "$url" 2>&1 | grep -i '^  Date:' | head -1 | sed 's/^  Date: //')
+  [ -n "$hdr" ] && date -u -s "$hdr" && echo "clock set from $url: $(date -u)" && break
+done
+hwclock -w 2>/dev/null && echo "RTC written: $(hwclock -r 2>/dev/null)" || echo "WARN hwclock write failed"
 mkdir -p /etc/apt/apt.conf.d
 printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > /etc/apt/sources.list
 printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99oscaro
