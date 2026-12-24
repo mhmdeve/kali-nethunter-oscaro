@@ -2,6 +2,11 @@
 # OSCARO M1 initramfs init - OnePlus Nord CE 2 Lite (oscaro) mainline bring-up
 # Goal: prove mainline kernel boots, USB gadget network + serial console.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+# M5.38: install ALL busybox applets as /bin symlinks first. The build
+# script's hardcoded applet list missed cp/tee/touch/chmod/rm, so modem
+# firmware copy, zap copy, udhcpd leases and every tee log failed with
+# "not found" (M5.37 photos) even though defconfig compiles the applets in.
+/bin/busybox --install -s /bin 2>/dev/null
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || mdev -s

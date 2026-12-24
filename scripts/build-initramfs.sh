@@ -13,7 +13,8 @@ for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln 
          nc ping ps kill reboot poweroff vi grep sed awk head tail wc df du free \
          top lsusb hexdump dd tar gzip find xargs basename dirname readlink env \
          printenv true false yes seq date hostname id clear stty getty chroot \
-         switch_root sync halt; do
+         switch_root sync halt unshare blkdiscard blockdev losetup stat tr cut sort uniq sha256sum md5sum base64 xxd od strings realpath timeout flock nohup \
+         cp mv rm rmdir chmod chown tee touch install mktemp mknod mkfifo test expr pwd whoami uptime watch less diff cmp gunzip zcat cksum comm tac rev arch nproc hwclock sysctl modinfo rmmod depmod logger nice renice unzip route arp netstat blkid findfs fdisk lsblk mke2fs fsck killall pidof pgrep fuser devmem i2cget i2cset i2cdetect; do
   ln -sf busybox "$ROOT/bin/$a"
 done
 printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"

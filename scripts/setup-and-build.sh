@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.37"
+VER="${KVER}-oscaro-m5.38"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -470,7 +470,7 @@ QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
 
-log "Configuring kernel (oscaro-m5.37.config)"
+log "Configuring kernel (oscaro-m5.38.config)"
 copy_if_changed "$REPO/config/oscaro-m5.14.config" "$K/.config"
 make -C "$K" "${MAKE_ARGS[@]}" olddefconfig
 
@@ -497,9 +497,9 @@ if [ ! -x "$BB_DIR/busybox" ] || \
   # current hosts. CONFIG_SHA1_HWACCEL/SHA256_HWACCEL: x86 SHA-NI only;
   # busybox 1.37.0 sha1_end references sha1_process_block64_shaNI
   # unguarded, so arm64 builds fail with it enabled.
-  for sym in STATIC TC SHA1_HWACCEL SHA256_HWACCEL; do
+  for sym in STATIC TC SHA1_HWACCEL SHA256_HWACCEL CP TEE TOUCH CHMOD CHOWN RM MV RMDIR INSTALL; do
     case "$sym" in
-      STATIC) val="CONFIG_STATIC=y" ;;
+      STATIC|CP|TEE|TOUCH|CHMOD|CHOWN|RM|MV|RMDIR|INSTALL) val="CONFIG_$sym=y" ;;
       *)      val="# CONFIG_$sym is not set" ;;
     esac
     if grep -qE "^(# )?CONFIG_$sym(=| )" "$BB_DIR/.config"; then
@@ -528,8 +528,15 @@ for a in sh ash mount umount cat ls echo dmesg uname ifconfig ip sleep mkdir ln 
          ps kill reboot poweroff vi grep sed awk head tail wc df du free top \
          lsusb hexdump dd tar gzip find xargs basename dirname readlink env \
          printenv true false yes seq date hostname id clear stty getty chroot \
-         switch_root sync halt unshare blkdiscard blockdev losetup stat tr cut sort uniq wc sha256sum md5sum base64 xxd od strings readlink realpath timeout flock setsid nohup; do
+         switch_root sync halt unshare blkdiscard blockdev losetup stat tr cut sort uniq wc sha256sum md5sum base64 xxd od strings readlink realpath timeout flock setsid nohup \
+         cp mv rm rmdir chmod chown tee touch install mktemp mknod mkfifo test expr pwd whoami uptime watch less diff cmp gunzip zcat cksum comm tac rev arch nproc hwclock sysctl modinfo rmmod depmod logger nice renice unzip route arp netstat blkid findfs fdisk lsblk mke2fs fsck killall pidof pgrep fuser devmem i2cget i2cset i2cdetect; do
   ln -sf busybox "$ROOT/bin/$a"
+done
+# M5.38: fail loud if a required applet symlink is missing (cp/tee/touch
+# missing broke modem/zap firmware copy in M5.37). init also runs
+# busybox --install -s /bin as belt-and-braces for any future omission.
+for a in cp tee touch chmod rm mv sh mount switch_root; do
+  [ -L "$ROOT/bin/$a" ] || { echo "ERROR initramfs applet symlink missing: $a" >&2; exit 1; }
 done
 # linux-firmware (ath10k/qca/qcom) for Wi-Fi/BT. regulatory.db moved out
 # of linux-firmware into wireless-regdb (old URL 404s -> native M5.16
@@ -621,7 +628,7 @@ cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
    "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
 cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
 cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.37.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+cp "$REPO/docs/README-TEST-M5.38.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
 
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=8 ignore_loglevel printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 # Standard names only, overwritten each build. Remove old versioned
