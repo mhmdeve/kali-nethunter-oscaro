@@ -411,47 +411,51 @@
 	 * also read 0x00, so CS was not the root cause. */
 	pinctrl-names = "default";
 	pinctrl-0 = <&ts_spi_active>;
-	/* Oscar overlay-common synaptics@0 exact (:555-614):
-	 * compatible synaptics,td4377, reg 0, 9.6 MHz,
-	 * reset-gpio tlmm21 flags 0, interrupts <22 0>,
-	 * irq-gpio tlmm22 flags 0x2008 (irq_flags_cover =
-	 * IRQF_ONESHOT|IRQF_TRIGGER_LOW in syna probe, not a
-	 * gpio polarity), cs-gpio tlmm57 flags 0, panel-coords
-	 * 4320x9648, display-coords 1080x2412, AB258_DS_TD01.
-	 * Mainline adaptation: irq/reset gpios are ACTIVE_LOW
-	 * so logical 1 = physical low (ATTN asserted / reset
-	 * asserted), matching downstream raw gpio_set_value
-	 * false=assert, true=release in syna_hw_reset. */
+	/* M5.27 identity, official whole (no guessing):
+	 * tp_judge_ic_match (msm-5.4 touch_custom/touch.c:59-71)
+	 * registers a touch driver only if its name is a substring
+	 * of oplus_bsp_tp_custom.dsi_display0 =
+	 * "...oplus21707_dsbj_ili7807s_...:tp_nt36672c_tm".
+	 * "td4377" is absent -> Synaptics driver never registers
+	 * on this unit (M5.22-M5.26 marker 00 ff = wrong IC).
+	 * "ili7807s" matches and overlay-common has ilitek@1
+	 * (reg 1, driver forces chip_select=0, ili7807s_qcom.c
+	 * ili_core_spi_setup); "nt36672c" matches but oscar has
+	 * no novatek DT node, so it never probes. Fitted touch
+	 * = ILI7807S TDDI, same IC as the display.
+	 * Power whole: common tp_power_init -> ilitek
+	 * power_control holds reset gpio21 low; display
+	 * dsi_panel_power_on (dsjm ili7807s): lcd_bias
+	 * +-5.5V, panel regulators skipped, panel reset,
+	 * LCD_CTL_CS_ON (cs gpio57 pulled high), then
+	 * LCD_CTL_TP_LOAD_FW -> reset pulse 1/1ms/0/5ms/1/10ms
+	 * + ICE + IRAM upload. No supply props downstream:
+	 * IO rail is panel vddio L13A; mainline must keep a
+	 * consumer on L13 or it is disabled unused (M5.17
+	 * dummy read 0), so vcc_1v8 + panel vddio both wire
+	 * L13 and the follower enables it before upload.
+	 * cs-gpio tlmm57 is display LCD_CTL_CS bookkeeping;
+	 * GENI hardware CS0 (reg 0) drives the pad, idle
+	 * high = CS_ON. Never request it as GPIO (-EINVAL,
+	 * M5.25), never spi cs-gpios. irq flags 0x2002 =
+	 * ONESHOT|TRIGGER_FALLING. */
 	touchscreen@0 {
-		compatible = "synaptics,td4377";
+		compatible = "ilitek,ili7807s";
 		reg = <0>;
-		spi-max-frequency = <9600000>;
-		interrupts-extended = <&tlmm 22 IRQ_TYPE_LEVEL_LOW>;
+		spi-max-frequency = <15000000>;
+		interrupts-extended = <&tlmm 22 IRQ_TYPE_EDGE_FALLING>;
 		irq-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&tlmm 21 GPIO_ACTIVE_LOW>;
-		/* Downstream cs-gpio bookkeeping (display
-		 * LCD_CTL_CS) only; driver must NOT request it:
-		 * gpio57 is muxed qup02, GENI hardware CS0 drives
-		 * it, mainline GPIO request fails -EINVAL (M5.25).
-		 * NOT cs-gpios. */
 		cs-gpio = <&tlmm 57 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_active &ts_reset_active>;
 		wakeup-source;
-		panel = <&panel>; /* panel follower: lcd_trigger_load_tp_fw */
-		firmware-name = "synaptics/AB258_DS_TD01.bin";
-		/* M5.21: touch IO rail. Downstream common driver
-		 * regulator_get "vcc_1v8" 1.8V/200mA + "vdd_2v8"
-		 * (touchpanel_common_driver init_power_control);
-		 * oscar node carries no supply props, rails are the
-		 * panel's: vddio = L13A (holi-sde-display vddio-supply
-		 * =<&L13A>, labibb entry 1.8V/62mA post-on 20ms).
-		 * Our DTS never connected vddio, so L13 had no
-		 * consumer and could be disabled unused: display
-		 * (lab/ibb bias) lived, touch SPI read 0x00. */
+		panel = <&panel>; /* follower: LCD_CTL_TP_LOAD_FW */
+		firmware-name = "ilitek/AB258_DS_ILI001.bin";
 		vcc_1v8-supply = <&pm6125_l13>;
-		touchscreen-size-x = <4320>;
-		touchscreen-size-y = <9648>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2412>;
+		touchpanel,panel-coords = <4320 9648>;
 		touchpanel,display-coords = <1080 2412>;
 	};
 };

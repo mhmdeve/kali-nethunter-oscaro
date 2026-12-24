@@ -153,19 +153,19 @@
  
  endif
 +
-+config TOUCHSCREEN_SYNAPTICS_TD4377_SPI
-+	tristate "Synaptics TD4377 TouchComm SPI touchscreen (oscaro)"
++config TOUCHSCREEN_ILITEK_ILI7807S_SPI
++	tristate "Ilitek ILI7807S SPI touchscreen (oscaro)"
 +	depends on SPI
 +	select DRM_PANEL
 +	help
-+	  TD4377 TDDI touch, host-downloaded firmware (oscaro).
++	  ILI7807S TDDI touch, host-downloaded firmware (oscaro).
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
 @@ -119,3 +119,4 @@
  obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
  obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
  obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
-+obj-$(CONFIG_TOUCHSCREEN_SYNAPTICS_TD4377_SPI) += synaptics-td4377-spi.o
++obj-$(CONFIG_TOUCHSCREEN_ILITEK_ILI7807S_SPI) += ilitek-ili7807s-spi.o
 --- a/drivers/net/wireless/ath/ath10k/qmi.c
 +++ b/drivers/net/wireless/ath/ath10k/qmi.c
 @@ -29,6 +29,147 @@

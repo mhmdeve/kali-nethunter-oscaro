@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Extract TD4377 touch firmware from OnePlusOSS oscar-21707-tp.dtsi.
+"""Extract ILI7807S touch firmware from OnePlusOSS oscar-21707-tp.dtsi.
 
-Oscar overlay-common describes synaptics@0 td4377 + ilitek@1 only;
-there is no novatek node for oscar (M5.22). Blob is firmware-data-0
-inside synaptics@0 (AB258_DS_TD01 TouchComm container, 153759 bytes).
+Identity (official whole): tp_judge_ic_match registers a touch
+driver only if its name is a substring of
+oplus_bsp_tp_custom.dsi_display0 ("...dsbj_ili7807s...:
+tp_nt36672c_tm"): td4377 absent, ili7807s matches + overlay
+ilitek@1 node, nt36672c has no oscar DT node. Blob is
+firmware-data-0 inside ilitek@1 (AB258_DS_ILI001, 139520
+bytes, 256-byte ILI header).
 Usage: extract-touch-fw.py <oscar-21707-tp.dtsi> [outdir]
-Writes <outdir>/synaptics/AB258_DS_TD01.bin. Blob never committed.
+Writes <outdir>/ilitek/AB258_DS_ILI001.bin. Blob never committed.
 """
 import hashlib
 import pathlib
 import re
-import struct
 import sys
 import zlib
 
-EXPECTED_SIZE = 153759
+EXPECTED_SIZE = 139520
+EXPECTED_CRC32 = 0x4151335b
 
 
 def main():
@@ -24,37 +28,23 @@ def main():
     outdir = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else \
         pathlib.Path(__file__).resolve().parent.parent / "src/firmware-cache"
     text = src.read_text(errors="ignore")
-    node = text[text.index("synaptics@0"):]
+    node = text[text.index("ilitek@1"):]
     m = re.search(r"firmware-data-0\s*=\s*/bits/\s*8\s*<([^>]*)>", node)
     if not m:
-        sys.exit("ERROR: synaptics firmware-data-0 not found")
+        sys.exit("ERROR: ilitek firmware-data-0 not found")
     blob = bytes(int(x, 0) for x in m.group(1).split())
     if len(blob) != EXPECTED_SIZE:
         sys.exit(f"ERROR size {len(blob)} != {EXPECTED_SIZE}")
-    if struct.unpack_from("<I", blob, 0)[0] != 0x4818472b:
-        sys.exit("ERROR container magic")
-    n = struct.unpack_from("<I", blob, 4)[0]
-    found = []
-    for i in range(n):
-        off = struct.unpack_from("<I", blob, 8 + i * 4)[0]
-        d = blob[off:off + 36]
-        if len(d) < 36 or struct.unpack_from("<I", d, 0)[0] != 0x7c05e516:
-            continue
-        name = d[4:20].split(b"\0")[0].decode()
-        length = struct.unpack_from("<I", d, 28)[0]
-        crc = struct.unpack_from("<I", d, 32)[0]
-        content = blob[off + 36:off + 36 + length]
-        if zlib.crc32(content) & 0xffffffff != crc:
-            sys.exit(f"ERROR crc {name}")
-        found.append(f"{name}({length})")
-    for need in ("ROMBOOT_APP_CODE", "APP_CONFIG", "DISPLAY"):
-        if not any(f.startswith(need) for f in found):
-            sys.exit(f"ERROR missing area {need}: {found}")
-    dst = outdir / "synaptics/AB258_DS_TD01.bin"
+    crc = zlib.crc32(blob) & 0xffffffff
+    if crc != EXPECTED_CRC32:
+        sys.exit(f"ERROR crc32 {crc:08x} != {EXPECTED_CRC32:08x}")
+    if blob[131] == 0:
+        sys.exit("ERROR ILI header block count 0")
+    dst = outdir / "ilitek/AB258_DS_ILI001.bin"
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(blob)
-    print(f"TD4377 AB258_DS_TD01: {len(blob)} bytes sha256="
-          f"{hashlib.sha256(blob).hexdigest()} areas={found} -> {dst}")
+    print(f"ILI7807S AB258_DS_ILI001: {len(blob)} bytes crc32={crc:08x} "
+          f"sha256={hashlib.sha256(blob).hexdigest()} -> {dst}")
 
 
 if __name__ == "__main__":

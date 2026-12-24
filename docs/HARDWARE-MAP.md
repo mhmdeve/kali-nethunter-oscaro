@@ -39,57 +39,31 @@ protocol-level items are marked unknown, not guessed.
   (GPU/GMU disabled, zap missing). Power locks, wake unproven —
   prepare/unprepare now log to dmesg for wake trace.
 
-## Touch — Novatek NT36672C SPI (M5.19, device test pending)
+## Touch — ILI7807S SPI TDDI (M5.27, device test pending)
 
-- Identity corrected 2026-12-24 from Hamza unit log: cmdline
-  `oplus_bsp_tp_custom...ili7807s...:tp_nt36672c_tm`. The 21707
-  overlay describes ilitek@1 + synaptics@0 alternates, but the
-  fitted IC is NT36672C Tianma: Ilitek ICE dummy read returned
-  0x00000000, FW upload failed -19, IRQ22 pulsed every ~4.39 s
-  with zero reports. Ilitek driver replaced (file kept in repo,
-  unused; snapshot pushes cannot delete).
-- Downstream driver: OnePlusOSS modules repo
-  `oplus_touchscreen_v2/Novatek/NT36672C_noflash/` + util_interface
-  SPI framing. Compatible `novatek,nf_nt36672c`, reg 0, SPI mode 0,
-  15 MHz (colombo novatek@0 DT, tp_type=7 TM), irq gpio22,
-  reset gpio21 physical active-low, cs gpio57, 1080x2412, 10 touches.
-- SPI framing exact: write first byte |= 0x80; read first byte
-  &= 0x7F, len+1 transfer, payload at rx[2..]. Page set
-  `[0xFF, addr>>15, addr>>7]`, offset addr&0x7F.
-- Chip trim id at page 0x1F600 offset 0x4E after bootloader reset
-  (0x3F0FE=0x69): {0x0C,*,*,0x72,0x66,0x03}. Event buf 0x22D00,
-  host cmd 0x50, reset-complete 0x60 (0xA0..0xAF), fw-info 0x78.
-- No-flash FW: stock `odm/firmware/tp/21708/FW_NF_NT36672C_TIANMA.img`
-  (Lineage proprietary-files; 21707 dir has only ILI/TD4377).
-  FwUp container: 0x50 header, inner size at +0x0c, 0x80 sig tail;
-  inner 139264 B, NVT end flag, bin checksum verified.
-  `scripts/extract-touch-fw.py` strips/verifies at build, blob
-  never committed. Upload: bin-header partitions (ILM SRAM 0,
-  DLM SRAM 0x27040, info sections), 512 B chunks, HW CRC banks
-  (ILM/DLM des/len/golden 0x3F1xx), BLD CRC enable 0x3F30E bit7,
-  fw-crc cmd 0xAE, boot-ready 0x3F10D, reset-state poll, fw-info.
-  Panel follower re-uploads on wake; unprepare = sleep cmd 0x11
-  + assert reset.
-- Report: 79 B read, checksum byte 65 (negated sum of bytes 1..64),
-  10x6 B records at offset 1: id=byte>>3 -1, state byte&7 in
-  {1,2}; normal x=(b1<<4)|(b3>>4) y=(b2<<4)|(b3&0xF) w=b4
-  p=b5 (+hi bytes 63/64 for fingers 0/1, cap 1000); high-reso
-  (fw_eventbuf_prot 0xF1) x/y be16 panel coords 4320x9648 scaled
-  to display; normal protocol assumed display pixels.
-  WDT pattern 0xFD/0xFE x6 -> reload; ESD 0x77 x6 -> ignore.
-- M5.19/M5.20 device: chip id 00x6, CRC 0, IRQ periodic, reports 0
-  (15MHz native CS and 9.6MHz GPIO CS both zero). Root suspect
-  M5.21: panel vddio L13A (holi-sde-display vddio-supply, labibb
-  1.8V/62mA) was never connected in our DTS, so touch IO rail had
-  no consumer; downstream touch power is vcc_1v8 1.8V/200mA +
-  vdd_2v8 (common driver), reset release = gpio21 high, SPI mode 0
-  chip_select 0, CS gpio57 qup02 hardware (cs-gpio prop is display
-  LCD_CTL_CS bookkeeping). M5.21 wires L13A to panel vddio + touch
-  vcc_1v8, native CS restored.
-- Unproven until Hamza tests: chip-id answer, CRC/reset-state,
-  fw-info, orientation, wake re-upload. Debug:
-  `dmesg | grep -i nt36672c`, `/sys/kernel/debug/nt36672c/status`,
-  `reload_fw`, `trigger_read`.
+- Identity official whole: `tp_judge_ic_match` (msm-5.4
+  touch_custom/touch.c:59-71) registers a driver only if its
+  name is a substring of `oplus_bsp_tp_custom.dsi_display0`
+  (`...dsbj_ili7807s...:tp_nt36672c_tm`). td4377 absent =
+  Synaptics never registers (M5.22-M5.26 marker 00 ff);
+  ili7807s matches + overlay ilitek@1; nt36672c matches but
+  no oscar DT node (M5.19-M5.21 zero reads). Fitted touch =
+  ILI7807S, same TDDI IC as display. Earlier Ilitek dummy
+  read 0 because panel vddio L13A had no consumer and was
+  disabled unused (fixed M5.21 wiring, kept).
+- Wiring: SPI se2 reg0/CS0 gpio57 qup02, CLK45 MOSI46
+  MISO56, mode 0, DT 15 MHz capped 10 MHz downstream,
+  irq gpio22 falling (0x2002), reset gpio21 active-low,
+  panel coords 4320x9648, display 1080x2412, 10 touches.
+  cs-gpio57 = display LCD_CTL_CS bookkeeping, never GPIO.
+- Power: probe holds reset low; display power_on = bias
+  +-5.5V, regulators skipped, panel reset, CS_ON (gpio57
+  high), TP_LOAD_FW (reset 1/1ms/0/5ms/1/10ms + ICE +
+  IRAM upload AB258_DS_ILI001 139520 B from ilitek@1
+  firmware-data-0, extracted at build, never committed).
+  Follower enables L13 vcc_1v8 1.8V before upload.
+- Debug: `dmesg | grep -iE "ili7807s|chip PID|touch FW"`,
+  `/sys/kernel/debug/ili7807s/status`, reload_fw.
 
 ## Keys — exact mapping (21707)
 

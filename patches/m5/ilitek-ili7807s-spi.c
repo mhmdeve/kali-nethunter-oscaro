@@ -93,6 +93,19 @@
  *    {0x01,0x02,0x03} (ili7807s_qcom.c:1841-1949, ili7807s_ic.c:
  *    22-55). Mirrored here with a drm_panel_follower.
  *
+ * Identity (M5.27, official whole): tp_judge_ic_match
+ * (msm-5.4 drivers/input/touchscreen/touch_custom/touch.c:
+ * 59-71) registers a driver only if its name is a substring
+ * of oplus_bsp_tp_custom.dsi_display0
+ * ("...dsbj_ili7807s...:tp_nt36672c_tm" on this unit):
+ * td4377 absent (never registers), ili7807s matches +
+ * overlay ilitek@1 node, nt36672c matches but has no oscar
+ * DT node. Power: probe power_control holds reset low;
+ * display power_on = bias +-5.5V, regulators skipped,
+ * panel reset, LCD_CTL_CS_ON (gpio57 high), TP_LOAD_FW
+ * (reset pulse + ICE + upload). Follower mirrors that
+ * after panel prepare, enabling L13 vcc_1v8 first.
+ *
  * Firmware blob is proprietary and never committed: it is extracted
  * locally from the OnePlusOSS tp.dtsi by scripts/extract-touch-fw.py
  * (setup-and-build.sh does this automatically) and shipped in the
@@ -112,6 +125,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/regulator/consumer.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
@@ -172,6 +186,7 @@ struct ili7807s {
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;	/* ACTIVE_LOW: 1 = asserted */
 	struct gpio_desc *irq_gpio;
+	struct regulator *vcc_1v8;	/* panel vddio L13A */
 	struct dentry *debugfs;
 	struct drm_panel_follower follower;
 	struct mutex lock;		/* SPI + state, except cmd_wait */
@@ -385,7 +400,7 @@ static int ili_check_chip(struct ili7807s *ts)
 		 pid, pid >> 16, (pid >> 8) & 0xff, pid & 0xff,
 		 otp & 0xff, ana & 0xff);
 	if ((pid >> 16) != ILI_CHIP_ID) {
-		dev_err(dev, "unexpected chip id %04x (want %04x; td4377 alternate fitted?)\n",
+		dev_err(dev, "unexpected chip id %04x (want %04x)\n",
 			pid >> 16, ILI_CHIP_ID);
 		return -ENODEV;
 	}
@@ -870,6 +885,12 @@ static int ili_panel_prepared(struct drm_panel_follower *follower)
 		mutex_unlock(&ts->lock);
 		return 0;
 	}
+	if (ts->vcc_1v8) {
+		ret = regulator_enable(ts->vcc_1v8);
+		dev_info(&ts->spi->dev, "vcc_1v8 %d uV enabled=%d ret=%d\n",
+			 regulator_get_voltage(ts->vcc_1v8),
+			 regulator_is_enabled(ts->vcc_1v8), ret);
+	}
 	dev_info(&ts->spi->dev, "panel prepared: uploading touch FW\n");
 	ret = ili_upload(ts);
 	mutex_unlock(&ts->lock);
@@ -892,6 +913,8 @@ static int ili_panel_unpreparing(struct drm_panel_follower *follower)
 	ts->running = false;
 	if (ts->reset_gpio)
 		gpiod_set_value_cansleep(ts->reset_gpio, 1); /* assert */
+	if (ts->vcc_1v8)
+		regulator_disable(ts->vcc_1v8);
 	dev_info(&ts->spi->dev, "panel unpreparing: touch sleep + reset asserted\n");
 	mutex_unlock(&ts->lock);
 	return 0;
@@ -1022,6 +1045,18 @@ static int ili_probe(struct spi_device *spi)
 	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ts->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ts->reset_gpio), "reset gpio\n");
+	/* Downstream common init_power_control: vcc_1v8
+	 * 1.8V/200mA (get fails downstream, no prop; rail is
+	 * panel vddio L13A, wired here so L13 stays on). */
+	ts->vcc_1v8 = devm_regulator_get_optional(dev, "vcc_1v8");
+	if (PTR_ERR(ts->vcc_1v8) == -ENODEV)
+		ts->vcc_1v8 = NULL;
+	if (IS_ERR(ts->vcc_1v8))
+		return dev_err_probe(dev, PTR_ERR(ts->vcc_1v8), "vcc_1v8\n");
+	if (ts->vcc_1v8) {
+		regulator_set_voltage(ts->vcc_1v8, 1800000, 1800000);
+		regulator_set_load(ts->vcc_1v8, 200000);
+	}
 	ts->irq_gpio = devm_gpiod_get_optional(dev, "irq", GPIOD_IN);
 	if (IS_ERR(ts->irq_gpio))
 		ts->irq_gpio = NULL;
