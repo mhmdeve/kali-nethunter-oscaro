@@ -1,8 +1,12 @@
 # NetHunter for OnePlus Nord CE 2 Lite (oscaro) — Easy Install
 
-LineageOS 24.0 (Android 17) + custom NetHunter kernel (HID, external
-USB Wi-Fi monitor/injection: ath9k_htc, rt2800usb, rtl8187, zd1211rw,
-mt76x0u; CAN; USB serial) + Magisk + Kali NetHunter full chroot.
+LineageOS 24.0 (Android 17) + custom NetHunter kernel (HID/BadUSB,
+USB gadget RNDIS/ECM/mass-storage, external USB Wi-Fi
+monitor/injection: ath9k_htc, rt2800usb, rtl8187, rtl8xxxu,
+zd1211rw, mt76x0u/x2u/7601u; Bluetooth USB/BNEP; CAN USB adapters;
+SDR RTL-SDR/AirSpy/HackRF; USB serial; netfilter for EvilTwin/MANA)
++ Magisk + Kali NetHunter full chroot. Release v1.1, see
+`VERSION.txt` in the zip for exact builds/source commit.
 Tested on CPH2409, LineageOS `24.0-20261221-NIGHTLY-oscaro`,
 kernel `5.4.302-qgki`. Internal Wi-Fi injection NOT supported —
 use external USB adapter (OTG).
@@ -13,7 +17,12 @@ use external USB adapter (OTG).
 > Never relock bootloader with this installed.
 
 ## Why not bundled (read first)
-This zip contains only our kernel boot image + scripts + guide.
+This zip contains only our work: unpatched kernel boot image,
+`README.md` (this guide), `VERSION.txt`, `DOWNLOADS.txt`,
+`SHA256SUMS.txt` (every file), and the complete
+`lineage-nethunter/` tree — all scripts (build/repack/flash,
+auto-Magisk `patch-magisk.sh`, prepare/fix-chroot/install-chroot,
+make-release), all docs, config fragment and kernel patches.
 LineageOS ROM, Magisk, and NetHunter are **not** inside:
 - **Magisk-patched boot image**: every user must patch their own.
   A pre-patched image from someone else is a trust/security risk
@@ -32,6 +41,17 @@ build **20261221** (this kernel matches that build only; other
 builds need a rebuilt boot image). Keep its `boot.img`,
 `vendor_boot.img`, `dtbo.img`, `vbmeta.img` for rollback.
 Boot LineageOS once, enable USB debugging, free space 15 GB+.
+Unzip this release on PC, verify, and keep the exact-build stock
+images beside the boot image with these names (flash script and
+rollback expect them):
+```bash
+unzip oscaro-nethunter-v1.1-lineage24-20261221.zip
+cd oscaro-nethunter-v1.1-lineage24-20261221
+sha256sum -c SHA256SUMS.txt
+cp /path/to/lineage/boot.img stock-boot.img
+cp /path/to/lineage/vbmeta.img stock-vbmeta.img
+export OSCARO_OUT_DIR="$PWD"
+```
 
 ## 2. Flash NetHunter kernel
 Verify zip contents: `sha256sum -c SHA256SUMS.txt`
@@ -42,9 +62,13 @@ fastboot flash boot_<slot> boot-nethunter.img
 fastboot flash vbmeta --disable-verity --disable-verification vbmeta.img
 fastboot reboot
 ```
-(`vbmeta.img` = exact-build file from step 1. Or use
-`scripts/flash-boot.sh` from the repo — it checks
-product/unlocked/slot for you.) Verify: Settings → About →
+Or scripted (checks product/unlocked/current slot, typed FLASH,
+flashes vbmeta disable-verity/verification + boot, never
+vendor_boot/dtbo/userdata):
+```bash
+bash lineage-nethunter/scripts/flash-boot.sh
+```
+Verify: Settings → About →
 Kernel `5.4.302-qgki-...-dirty`. Rollback: flash stock
 `boot.img`+`vbmeta.img` back to same slot. Never flash
 vendor_boot (Lineage Recovery lives there).
@@ -55,10 +79,10 @@ only, see DOWNLOADS.txt) — needed as manager either way.
 Patch on PC (auto, official Magisk boot_patch.sh/magiskboot
 extracted from the pinned, sha256-verified APK):
 ```bash
-bash scripts/patch-magisk.sh boot-nethunter.img
-# -> ~/oscaro-lineage/out/boot-magisk.img  (or $OSCARO_OUT_DIR)
-fastboot flash boot_<slot> ~/oscaro-lineage/out/boot-magisk.img
-fastboot reboot
+bash lineage-nethunter/scripts/patch-magisk.sh boot-nethunter.img
+# -> $OSCARO_OUT_DIR/boot-magisk.img (zip folder, from step 1 export)
+bash lineage-nethunter/scripts/flash-boot.sh --magisk
+# rollback any time: bash lineage-nethunter/scripts/flash-boot.sh --rollback
 ```
 Or patch in the app instead: push `boot-nethunter.img` to
 Download/, Magisk → Install → Select and Patch a File, pull
@@ -81,7 +105,7 @@ Then Kali Chroot Manager → Install → Full.
 Known Android 17 bug: "not enough space / 6798 MB" with 100 GB
 free (app looks for sdcardfs, gone in Android 17). Fix first:
 ```bash
-bash scripts/fix-chroot-space-check.sh
+bash lineage-nethunter/scripts/fix-chroot-space-check.sh
 ```
 then Install Full in app normally, screen awake.
 

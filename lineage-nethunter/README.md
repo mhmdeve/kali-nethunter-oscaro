@@ -51,10 +51,23 @@ See `docs/PLAN.md`. Short version:
 
 ```bash
 bash lineage-nethunter/scripts/fetch-sources.sh     # clone kernel+device trees
-bash lineage-nethunter/scripts/apply-config.sh      # merge fragment into defconfig
-bash lineage-nethunter/scripts/build-kernel.sh      # build Image.gz-dtb (local, incremental)
+bash lineage-nethunter/scripts/apply-config.sh      # merge fragment + patches (idempotent)
+bash lineage-nethunter/scripts/build-kernel.sh      # build kernel (local, incremental, clang)
 bash lineage-nethunter/scripts/check-config.sh      # verify required CONFIGs
+bash lineage-nethunter/scripts/repack-boot.sh       # kernel into exact-build boot.img
+bash lineage-nethunter/scripts/patch-magisk.sh      # auto-Magisk patch on PC (official APK)
+bash lineage-nethunter/scripts/flash-boot.sh        # flash current slot [--magisk|--rollback]
+bash lineage-nethunter/scripts/prepare-nethunter.sh # download/push NetHunter minimal+rootfs
+bash lineage-nethunter/scripts/fix-chroot-space-check.sh # Android 17 chroot space-check fix
+bash lineage-nethunter/scripts/install-chroot.sh    # manual chroot install (fallback)
+bash lineage-nethunter/scripts/make-release.sh      # easy-install release zip for other users
 ```
+
+Release zip (v1.1): unpatched boot image + complete
+`lineage-nethunter/` tree (all scripts/docs/config/patches) +
+guide, `VERSION.txt`, `DOWNLOADS.txt`, `SHA256SUMS.txt`.
+LineageOS/Magisk/NetHunter are official downloads, never bundled;
+users patch Magisk themselves. See `docs/EASY-INSTALL.md`.
 
 No build/flash is done by these docs; Hamza builds locally.
 Internal Qualcomm Wi-Fi injection is not promised — external USB
