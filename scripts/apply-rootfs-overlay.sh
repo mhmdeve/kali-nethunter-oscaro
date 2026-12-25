@@ -35,6 +35,12 @@ fi
 # M5.50 status-bar padding: gmobile cutout for punch-hole camera
 export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=$HOME/.local/share/gmobile/display-panels
 export XDG_SESSION_DESKTOP=phosh DESKTOP_SESSION=phosh GNOME_SHELL_SESSION_MODE=phosh
+# M5.79 Gtk "cannot open display :0": DISPLAY=:0 inherited
+# (phoc Xwayland/stock unit) + stale wayland socket from a
+# previous phoc made GTK fall back to dead X11. Wayland only.
+unset DISPLAY
+export GDK_BACKEND=wayland CLUTTER_BACKEND=wayland QT_QPA_PLATFORM=wayland SDL_VIDEODRIVER=wayland MOZ_ENABLE_WAYLAND=1
+rm -f "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null; echo "stale wayland sockets cleaned"
 ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-session ] || echo "ERROR session script missing/not executable"
 # M5.63 phosh on systemd user bus (private bus hid user
 # services/polkit agent). M5.64 Hamza: scale 2 scaled down
@@ -97,16 +103,37 @@ set +e
 trap '' HUP
 exec >>/var/log/oscaro-phosh.log 2>&1
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
-echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
+echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DISPLAY=$DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
+# M5.79: never X11. phoc -E may pass DISPLAY=:0 (Xwayland);
+# GTK then tries X first when WAYLAND_DISPLAY is stale/empty
+# ("cannot open display :0", squeekboard empty display).
+unset DISPLAY
+export GDK_BACKEND=wayland CLUTTER_BACKEND=wayland QT_QPA_PLATFORM=wayland SDL_VIDEODRIVER=wayland MOZ_ENABLE_WAYLAND=1
+[ -n "$XDG_RUNTIME_DIR" ] || export XDG_RUNTIME_DIR=/run/user/1000
 PHOSH_BIN=/usr/libexec/phosh; [ -x "$PHOSH_BIN" ] || PHOSH_BIN=/usr/bin/phosh
 echo "phosh_bin=$PHOSH_BIN pixman=${OSCARO_PIXMAN:-0}"; id
-for i in 1 2 3 4 5; do
-  [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
-  for s in "$XDG_RUNTIME_DIR"/wayland-*; do [ -S "$s" ] && WAYLAND_DISPLAY=$(basename "$s") && export WAYLAND_DISPLAY && break; done
-  [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
-  echo "waiting wayland socket $i ($XDG_RUNTIME_DIR)"; sleep 1
+discover_wayland() {
+  # Trust phoc-provided name only if its socket exists; else
+  # newest socket wins (stale wayland-0 from dead phoc must
+  # not shadow live wayland-1 after a restart).
+  if [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then return 0; fi
+  WAYLAND_DISPLAY=""
+  for s in $(ls -t "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null); do
+    case "$s" in *.lock) continue;; esac
+    if [ -S "$s" ]; then WAYLAND_DISPLAY=$(basename "$s"); export WAYLAND_DISPLAY; return 0; fi
+  done
+  return 1
+}
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  discover_wayland && break
+  echo "waiting wayland socket $i ($XDG_RUNTIME_DIR): $(ls "$XDG_RUNTIME_DIR" 2>/dev/null | tr '\n' ' ')"; sleep 1
 done
-echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && echo ok || echo MISSING)"
+echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && echo ok || echo MISSING) DISPLAY=${DISPLAY:-unset} GDK=$GDK_BACKEND"
+ls -l "$XDG_RUNTIME_DIR"/wayland-* 2>&1
+if [ -z "$WAYLAND_DISPLAY" ] || [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+  echo "ERROR no live wayland socket, exiting for clean phoc restart"
+  exit 1
+fi
 # Background helpers: never block/kill phosh. Each call
 # timeout-guarded; gsettings only for schemas that exist
 # (mobi.phosh vs sm.puri.phosh era, missing schema = error
@@ -116,8 +143,9 @@ echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 (
   sleep 3
   echo "bg helpers start $(date)"
-  timeout 5 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1; echo "dbus-update rc=$?"
-  timeout 5 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1; echo "import-env rc=$?"
+  timeout 5 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GDK_BACKEND XDG_RUNTIME_DIR 2>&1; echo "dbus-update rc=$?"
+  timeout 5 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP GDK_BACKEND XDG_RUNTIME_DIR 2>&1; echo "import-env rc=$?"
+  timeout 5 systemctl --user unset-environment DISPLAY 2>&1; echo "unset DISPLAY rc=$?"
   timeout 8 systemctl --user start org.gnome.SettingsDaemon.Power.service org.gnome.SettingsDaemon.MediaKeys.service 2>&1; echo "gsd start rc=$? (dependency-only refusal ok if already active)"
   SCHEMAS=$(timeout 5 gsettings list-schemas 2>/dev/null)
   for kv in "org.gnome.desktop.screensaver lock-enabled false" \
@@ -133,7 +161,7 @@ echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
     fi
   done
   timeout 5 loginctl unlock-sessions 2>&1; echo "unlock-sessions rc=$?"
-  /usr/bin/squeekboard & echo "squeekboard pid $!"
+  env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY="$WAYLAND_DISPLAY" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" /usr/bin/squeekboard & echo "squeekboard pid $! wayland=$WAYLAND_DISPLAY"
   echo "bg helpers done $(date)"
 ) &
 echo "bg helpers pid $!"
@@ -144,8 +172,10 @@ echo "bg helpers pid $!"
 n=0; fast=0
 while :; do
   n=$((n+1)); START=$(date +%s)
-  echo "=== phosh --unlocked start try=$n fast=$fast $(date) ==="
-  "$PHOSH_BIN" --unlocked; rc=$?
+  discover_wayland || { echo "ERROR wayland socket lost try=$n, exiting for phoc restart"; exit 1; }
+  unset DISPLAY; export GDK_BACKEND=wayland
+  echo "=== phosh --unlocked start try=$n fast=$fast wayland=$WAYLAND_DISPLAY DISPLAY=${DISPLAY:-unset} GDK=$GDK_BACKEND $(date) ==="
+  env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY="$WAYLAND_DISPLAY" "$PHOSH_BIN" --unlocked; rc=$?
   DUR=$(( $(date +%s) - START ))
   echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="
   if [ "$DUR" -lt 20 ]; then fast=$((fast+1)); else fast=0; fi
@@ -158,8 +188,8 @@ while :; do
     touch /tmp/oscaro-phosh-pixman-next
     for t in gnome-console kgx foot weston-terminal gnome-terminal xterm; do
       if command -v "$t" >/dev/null 2>&1; then
-        echo "fallback terminal: $t (log tail, 10s)"
-        timeout 25 "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 20' 2>&1 || timeout 25 "$t" 2>&1
+        echo "fallback terminal: $t (log tail, 5s max)"
+        timeout 8 env -u DISPLAY GDK_BACKEND=wayland "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 5' 2>&1 || true
         break
       fi
     done
@@ -326,6 +356,8 @@ StandardOutput=journal
 StandardError=journal
 PAMName=login
 Environment=GLYCIN_DISABLE_SANDBOX=i-know-the-risks
+Environment=GDK_BACKEND=wayland
+TimeoutStopSec=10
 Restart=always
 RestartSec=5
 EOP
@@ -1018,6 +1050,7 @@ echo "== gui $(date -u) sel=$(cat /etc/oscaro-session 2>/dev/null) =="
 systemctl is-active phosh.service seatd.service oscaro-gui-watchdog.service 2>&1
 pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || echo "no gui procs"
 df -h / 2>&1 | tail -1; date -u; hwclock -r 2>&1
+for b in /sys/class/power_supply/*/capacity; do echo "battery $b=$(cat $b 2>/dev/null)% status=$(cat ${b%capacity}status 2>/dev/null)"; done
 echo "== phosh log tail =="; tail -n 25 /var/log/oscaro-phosh.log 2>&1
 echo "== watchdog =="; tail -n 10 /var/log/oscaro-gui-watchdog.log 2>&1
 echo "== journal =="; journalctl -b -u phosh -u oscaro-gui-watchdog --no-pager 2>&1 | tail -n 15
@@ -1037,13 +1070,13 @@ while :; do
   sleep 15
   SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
   [ "$SEL" = phosh ] || { miss=0; continue; }
-  if pgrep -x phoc >/dev/null 2>&1; then miss=0; continue; fi
+  if pgrep -x phoc >/dev/null 2>&1 || pgrep -x phosh >/dev/null 2>&1; then miss=0; continue; fi
   if systemctl is-active --quiet phosh.service; then
     miss=$((miss+1)); echo "watchdog: phosh.service active, no phoc, miss=$miss $(date)"
     if [ "$miss" -ge 3 ]; then
       echo "ERROR watchdog: no phoc 45s, restarting phosh.service $(date)"
       echo "oscaro M5.77 gui-watchdog restart phosh (no phoc)" > /dev/kmsg 2>/dev/null
-      systemctl restart phosh.service; miss=0; sleep 30
+      timeout 20 systemctl restart phosh.service; echo "watchdog restart rc=$? $(date)"; miss=0; sleep 45
     fi
   else
     miss=0
