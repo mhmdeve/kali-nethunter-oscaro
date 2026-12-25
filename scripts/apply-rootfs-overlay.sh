@@ -234,6 +234,24 @@ mkdir -p "$R/etc/udev/rules.d" "$R/etc/xdg" \
   "$R/etc/systemd/system/multi-user.target.wants"
 ln -sf /lib/systemd/system/bluetooth.service \
   "$R/etc/systemd/system/multi-user.target.wants/bluetooth.service" 2>/dev/null
+# M5.70 BT DOWN RAW fix: AutoEnable + explicit hciconfig up
+# service (bluetoothd alone left hci0 down, Hamza log).
+mkdir -p "$R/etc/bluetooth"
+printf '[General]\nAutoEnable=true\n[Policy]\nAutoEnable=true\n' > "$R/etc/bluetooth/main.conf"
+cat > "$R/etc/systemd/system/oscaro-bt-up.service" <<'EOBTU'
+[Unit]
+Description=Oscar o Bluetooth hci0 up
+After=bluetooth.service
+Wants=bluetooth.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'rfkill unblock bluetooth; for i in 1 2 3 4 5 6 7 8 9 10; do hciconfig hci0 up && break; sleep 1; done; bluetoothctl power on; hciconfig -a'
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOBTU
+ln -sf /etc/systemd/system/oscaro-bt-up.service \
+  "$R/etc/systemd/system/multi-user.target.wants/oscaro-bt-up.service"
 # M5.58 upower: powerdevil waits on UPower; dropped by
 # --no-install-recommends, service timed out (Type=dbus).
 ln -sf /lib/systemd/system/upower.service \
@@ -475,8 +493,15 @@ echo "== firmware =="; ls -l /usr/lib/firmware/qca/ 2>&1
 echo "== gpio69 swctrl =="; cat /sys/kernel/debug/gpio 2>/dev/null | grep -i "gpio-69\|swctrl" || echo "no debugfs gpio69"
 rfkill unblock bluetooth 2>/dev/null
 systemctl start bluetooth.service 2>/dev/null
-hciconfig -a 2>/dev/null || bluetoothctl show 2>&1
+# M5.70: hci0 QCA setup completed but DOWN RAW, no default
+# controller (Hamza): bluetoothd never powered it. Force up.
+for i in 1 2 3 4 5; do
+  hciconfig hci0 up 2>&1 && break
+  sleep 1
+done
 bluetoothctl power on 2>&1
+hciconfig -a 2>&1
+bluetoothctl show 2>&1
 [ "$1" = "--scan" ] && timeout 15 bluetoothctl scan on 2>&1
 echo "== serdev/uart =="; ls -l /sys/bus/serial/devices/ /dev/ttyHS* 2>&1; cat /sys/kernel/debug/gpio 2>/dev/null | grep -iE "gpio-69|swctrl|bluetooth"
 echo "== regulators =="; grep -iE "l2|l9|l16|l21|l23|s5" /sys/kernel/debug/regulator/regulator_summary 2>/dev/null | head -20
@@ -564,6 +589,9 @@ echo "clock after: $(date -u)"
 if [ "$(date -u +%Y)" -lt 2026 ]; then
   echo "ERROR clock still behind: $(date -u)" >&2; exit 1
 fi
+# M5.70: RTC regs TZ read-only (EPERM); persist epoch so
+# init restores approx clock next boot before network.
+mkdir -p /var/lib/oscaro; date -u +%s > /var/lib/oscaro/last-clock
 timedatectl set-ntp true 2>/dev/null
 systemctl restart systemd-timesyncd 2>/dev/null || true
 if hwclock --systohc --utc --verbose; then

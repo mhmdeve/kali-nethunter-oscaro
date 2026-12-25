@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.69"
+VER="${KVER}-oscaro-m5.70"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -441,6 +441,44 @@ echo "dsi_manager M5.35 wake symmetry assert OK"
 grep -q 'qcom,sm6375.*sm6350_domains' "$K/drivers/soc/qcom/qcom_pd_mapper.c" || {
   echo "ERROR qcom_pd_mapper sm6375 domains missing (wlan_pd)" >&2; exit 1; }
 echo "qcom_pd_mapper sm6375 assert OK (WiFi wlan_pd)"
+# M5.70 RTC: pmk8350 RTC regs TZ read-only. allow-set-time
+# path regmap writes return EPERM (Hamza hwclock ioctl
+# RTC_SET_TIME Operation not permitted, raw 1971). Fall
+# back to in-memory offset (same math as nvmem offset
+# path) so hwclock -w/-r work this boot; oscaro-clock
+# last-clock file persists approx time across reboots.
+python3 - "$K/drivers/rtc/rtc-pm8xxx.c" <<'PYEOFRTC'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+if "M5.70 RTC offset fallback" in s:
+    print("rtc-pm8xxx M5.70 offset fallback already present")
+else:
+    old = ("\tif (rtc_dd->allow_set_time)\n"
+           "\t\trc = __pm8xxx_rtc_set_time(rtc_dd, secs);\n"
+           "\telse\n"
+           "\t\trc = pm8xxx_rtc_update_offset(rtc_dd, secs);\n")
+    new = ("\tif (rtc_dd->allow_set_time) {\n"
+           "\t\trc = __pm8xxx_rtc_set_time(rtc_dd, secs);\n"
+           "\t\tif (rc == -EPERM || rc == -EACCES) {\n"
+           "\t\t\t/* M5.70 RTC offset fallback: TZ read-only regs */\n"
+           "\t\t\tu32 raw_secs;\n"
+           "\t\t\tif (!pm8xxx_rtc_read_raw(rtc_dd, &raw_secs)) {\n"
+           "\t\t\t\trtc_dd->offset = secs - raw_secs;\n"
+           "\t\t\t\tdev_info(dev, \"oscaro M5.70 RTC regs read-only, offset=%u\\n\", rtc_dd->offset);\n"
+           "\t\t\t\trc = 0;\n"
+           "\t\t\t}\n"
+           "\t\t}\n"
+           "\t} else\n"
+           "\t\trc = pm8xxx_rtc_update_offset(rtc_dd, secs);\n")
+    if s.count(old) != 1:
+        sys.exit("ERROR rtc-pm8xxx set_time block not recognised")
+    open(p, "w").write(s.replace(old, new, 1))
+    print("rtc-pm8xxx EPERM offset fallback added (M5.70)")
+PYEOFRTC
+grep -q "M5.70 RTC offset fallback" "$K/drivers/rtc/rtc-pm8xxx.c" || {
+  echo "ERROR rtc-pm8xxx M5.70 fallback missing" >&2; exit 1; }
+echo "rtc-pm8xxx M5.70 offset fallback assert OK"
 copy_if_changed "$REPO/patches/m5/panel-ilitek-ili7807s.c" "$K/drivers/gpu/drm/panel/"
 copy_if_changed "$REPO/patches/m5/ilitek-ili7807s-spi.c" "$K/drivers/input/touchscreen/"
 # M5.27: fitted touch is ILI7807S (tp_judge_ic_match substring
@@ -765,6 +803,16 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   if grep -q "^ProtectSystem=strict" "$f"; then echo "ERROR M5.69 upower ProtectSystem=strict remains in $f" >&2; exit 1; fi
 done
 echo "M5.69 upower no-namespace + RTC allow-set-time + oscaro-clock OK"
+# M5.70 BT hci0 DOWN RAW (QCA setup done, bluetoothd never
+# powered it) + RTC EPERM fallback + last-clock persistence.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "hciconfig hci0 up" "$f" || { echo "ERROR M5.70 hciconfig up missing in $f" >&2; exit 1; }
+  grep -q "AutoEnable=true" "$f" || { echo "ERROR M5.70 AutoEnable missing in $f" >&2; exit 1; }
+  grep -q "oscaro-bt-up.service" "$f" || { echo "ERROR M5.70 bt-up service missing in $f" >&2; exit 1; }
+  grep -q "last-clock" "$f" || { echo "ERROR M5.70 last-clock missing in $f" >&2; exit 1; }
+done
+grep -q "M5.70 RTC offset fallback" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.70 rtc patch missing" >&2; exit 1; }
+echo "M5.70 BT hciconfig-up/AutoEnable + RTC EPERM offset fallback + last-clock OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1056,7 +1104,7 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 # M5.68: intermediates stay in src/ + kernel tree, never out/.
 # Prune again, then copy only latest README + needed scripts.
 prune_out
-cp "$REPO/docs/README-TEST-M5.69.md" "$REPO/scripts/flash.sh" \
+cp "$REPO/docs/README-TEST-M5.70.md" "$REPO/scripts/flash.sh" \
    "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
 chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
@@ -1080,5 +1128,5 @@ dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.69.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.69 + flash/pc-usb scripts only"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.70.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.70 + flash/pc-usb scripts only"

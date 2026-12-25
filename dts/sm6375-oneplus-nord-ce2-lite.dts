@@ -155,10 +155,12 @@
  * device (probe -1), disable it so pmk8350 is rtc0. */
 &pmk8350_rtc {
 	status = "okay";
-	/* M5.69: rtc-pm8xxx without allow-set-time stores an
-	 * offset in NVMEM/UEFI instead of writing RTC regs;
-	 * no offset cell here, so hwclock -w failed and the
-	 * raw counter read 1971-05-01 (Hamza). Write regs. */
+	/* M5.69/M5.70: allow-set-time tried writing RTC regs,
+	 * TZ returns EPERM (Hamza hwclock ioctl failed, raw
+	 * counter 1971) - regs are read-only like PM6125.
+	 * Keep allow-set-time; M5.70 rtc-pm8xxx patch falls
+	 * back to in-memory offset on EPERM so hwclock -w/-r
+	 * work, oscaro-clock persists epoch across reboots. */
 	allow-set-time;
 };
 &pm6125_rtc {
