@@ -70,16 +70,21 @@ App route: NetHunter → Kali Chroot Manager → remove minimal →
 Install → Full (`/sdcard/Download/kalifs-full.tar.xz`).
 
 KNOWN BUG on oscaro/Android 17 (seen 2026-12-25): app says
-"Available size of partition: 6798 MB / not enough space" while
-/data has ~105 GB free. Wrong partition read — use manual route:
+"Available size of  partition: 6798 MB / not enough space" (blank
+partition) while /data has ~105 GB free. Root cause in app script
+`chrootmgr` (restore): it finds the partition via
+`mount | grep sdcardfs`; Android 17 has no sdcardfs (FUSE instead),
+so the variable is empty and bare `df | tail -1` reports an
+unrelated small mount. Fix the check, then use the app normally:
 ```bash
-bash lineage-nethunter/scripts/install-chroot.sh
+bash lineage-nethunter/scripts/fix-chroot-space-check.sh
 ```
-PC script: checks Magisk root + real /data free space, extracts
-`kalifs-full.tar.xz` as root to `/data/local/nhsystem/kali-arm64`
-(preserves ownership/setuid, fixes top perms/SELinux label),
-verifies os-release/bash. Refuses to overwrite an existing chroot;
-`--force` moves it aside, deletes nothing. Keep phone awake.
+Patches `/data/data/com.offsec.nethunter/scripts/chrootmgr` to
+`df /data/local/nhsystem` (the real install target), backup
+`chrootmgr.orig`, verifies free MB > 8000. Persists until app
+update/data-clear; re-run then. Then Chroot Manager → Install →
+Full, screen awake. Fallback only if app route still fails:
+`install-chroot.sh` (manual extract, same destination).
 4. Start chroot, then in NetHunter terminal:
 ```bash
 uname -a; id; apt update
