@@ -109,18 +109,28 @@ echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DISPLAY=$DISPLAY DBUS=$
 # ("cannot open display :0", squeekboard empty display).
 unset DISPLAY
 export GDK_BACKEND=wayland CLUTTER_BACKEND=wayland QT_QPA_PLATFORM=wayland SDL_VIDEODRIVER=wayland MOZ_ENABLE_WAYLAND=1
-[ -n "$XDG_RUNTIME_DIR" ] || export XDG_RUNTIME_DIR=/run/user/1000
+# M5.81: force runtime dir. PAMName=login/user-switch can hand
+# an empty or foreign XDG_RUNTIME_DIR; relative WAYLAND_DISPLAY
+# then resolves nowhere -> Gtk "cannot open display: " (empty).
+export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/kali
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null; chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
+echo "runtime: $(ls -ld $XDG_RUNTIME_DIR 2>&1) uid=$(id -u)"
 PHOSH_BIN=/usr/libexec/phosh; [ -x "$PHOSH_BIN" ] || PHOSH_BIN=/usr/bin/phosh
 echo "phosh_bin=$PHOSH_BIN pixman=${OSCARO_PIXMAN:-0}"; id
 discover_wayland() {
   # Trust phoc-provided name only if its socket exists; else
   # newest socket wins (stale wayland-0 from dead phoc must
   # not shadow live wayland-1 after a restart).
-  if [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then return 0; fi
+  # M5.81: WAYLAND_DISPLAY as FULL socket path (libwayland
+  # accepts absolute), immune to XDG_RUNTIME_DIR mismatch.
+  case "$WAYLAND_DISPLAY" in
+    /*) [ -S "$WAYLAND_DISPLAY" ] && return 0 ;;
+    ?*) [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && { WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; export WAYLAND_DISPLAY; return 0; } ;;
+  esac
   WAYLAND_DISPLAY=""
   for s in $(ls -t "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null); do
     case "$s" in *.lock) continue;; esac
-    if [ -S "$s" ]; then WAYLAND_DISPLAY=$(basename "$s"); export WAYLAND_DISPLAY; return 0; fi
+    if [ -S "$s" ]; then WAYLAND_DISPLAY="$s"; export WAYLAND_DISPLAY; return 0; fi
   done
   return 1
 }
@@ -128,9 +138,11 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
   discover_wayland && break
   echo "waiting wayland socket $i ($XDG_RUNTIME_DIR): $(ls "$XDG_RUNTIME_DIR" 2>/dev/null | tr '\n' ' ')"; sleep 1
 done
-echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && echo ok || echo MISSING) DISPLAY=${DISPLAY:-unset} GDK=$GDK_BACKEND"
+echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$WAYLAND_DISPLAY" ] && echo ok || echo MISSING) XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR DISPLAY=${DISPLAY:-unset} GDK=$GDK_BACKEND"
 ls -l "$XDG_RUNTIME_DIR"/wayland-* 2>&1
-if [ -z "$WAYLAND_DISPLAY" ] || [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
+# M5.81 connect probe: socket file existing != listening.
+timeout 3 python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1]); print("wayland connect OK",sys.argv[1])' "$WAYLAND_DISPLAY" 2>&1 || echo "ERROR wayland connect FAILED $WAYLAND_DISPLAY rc=$?"
+if [ -z "$WAYLAND_DISPLAY" ] || [ ! -S "$WAYLAND_DISPLAY" ]; then
   echo "ERROR no live wayland socket, exiting for clean phoc restart"
   exit 1
 fi
@@ -175,7 +187,7 @@ while :; do
   discover_wayland || { echo "ERROR wayland socket lost try=$n, exiting for phoc restart"; exit 1; }
   unset DISPLAY; export GDK_BACKEND=wayland
   echo "=== phosh --unlocked start try=$n fast=$fast wayland=$WAYLAND_DISPLAY DISPLAY=${DISPLAY:-unset} GDK=$GDK_BACKEND $(date) ==="
-  env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY="$WAYLAND_DISPLAY" "$PHOSH_BIN" --unlocked; rc=$?
+  env -u DISPLAY GDK_BACKEND=wayland XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" HOME=/home/kali WAYLAND_DISPLAY="$WAYLAND_DISPLAY" "$PHOSH_BIN" --unlocked; rc=$?
   DUR=$(( $(date +%s) - START ))
   echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="
   if [ "$DUR" -lt 20 ]; then fast=$((fast+1)); else fast=0; fi
@@ -189,7 +201,7 @@ while :; do
     for t in gnome-console kgx foot weston-terminal gnome-terminal xterm; do
       if command -v "$t" >/dev/null 2>&1; then
         echo "fallback terminal: $t (log tail, 5s max)"
-        timeout 8 env -u DISPLAY GDK_BACKEND=wayland "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 5' 2>&1 || true
+        timeout 8 env -u DISPLAY GDK_BACKEND=wayland XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 5' 2>&1 || true
         break
       fi
     done
@@ -302,6 +314,10 @@ EOK
       cat > "$R/usr/local/sbin/oscaro-session-launcher" <<'EOL2'
 #!/bin/sh
 SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
+# M5.81 launcher user-switch env: service User=kali + PAMName=login
+# can leave XDG_RUNTIME_DIR empty/foreign and DISPLAY=:0 behind.
+export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/kali
+unset DISPLAY; export GDK_BACKEND=wayland
 # M5.71 never black: backlight restore + log verdict
 for b in /sys/class/backlight/*/brightness; do
   [ -e "$b" ] || continue
@@ -357,6 +373,8 @@ StandardError=journal
 PAMName=login
 Environment=GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 Environment=GDK_BACKEND=wayland
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=HOME=/home/kali
 TimeoutStopSec=10
 Restart=always
 RestartSec=5
