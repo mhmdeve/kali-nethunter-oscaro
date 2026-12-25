@@ -7,13 +7,15 @@
 #   bash scripts/setup-and-build.sh --setup-only # install tools only
 #   bash scripts/setup-and-build.sh --jobs 8     # parallel jobs (default: nproc)
 #
-# Output: out/boot.img + out/vendor_boot.img (standard names, overwritten
-#         every build - one version only, no versioned image pile-up)
+# Output: out/ holds ONLY boot.img + vendor_boot.img +
+#         vbmeta-disabled.img + latest README-TEST + flash.sh +
+#         pc-usb-internet.sh + sha256sums.txt (M5.68: old
+#         Image/initramfs/dtb/README versions pruned every build)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.67"
+VER="${KVER}-oscaro-m5.68"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -37,6 +39,22 @@ log() { printf '\n== %s\n' "$*"; }
 # Copy only when content differs, so unchanged DTS/drivers/.config keep
 # their mtime and make does not rebuild the kernel from scratch.
 copy_if_changed() { cmp -s "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+# M5.68 Hamza: too many useless old files in out/ (1.7G of
+# versioned Image/initramfs/dtb/README pile-up). Prune every
+# generated intermediate/old-version pattern each build; keep
+# only boot.img, vendor_boot.img, vbmeta-disabled.img, latest
+# README-TEST, flash.sh, pc-usb-internet.sh, sha256sums.txt.
+# Unknown/user files (e.g. userdata-*-full.img) are NOT touched.
+prune_out() {
+  [ -d "$OUT" ] || return 0
+  rm -f "$OUT"/Image-* "$OUT"/initramfs-*.cpio.gz \
+        "$OUT"/*.dtb "$OUT"/*.dts \
+        "$OUT"/oscaro-*.config "$OUT"/oscaro-*.fragment \
+        "$OUT"/README-TEST*.md "$OUT"/COLOR-BARS.md \
+        "$OUT"/ROOTFS-CHANGES.md "$OUT"/PORTING.md \
+        "$OUT"/color-bars.py \
+        "$OUT"/boot-oscaro-*.img "$OUT"/vendor_boot-oscaro-*.img
+}
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
 setup_tools() {
@@ -77,6 +95,7 @@ fi
 
 log "Fetching Linux $KVER"
 mkdir -p "$SRC" "$OUT"
+prune_out
 if [ ! -d "$K" ]; then
   [ -f "$SRC/linux-$KVER.tar.xz" ] || \
     curl -fL "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$KVER.tar.xz" \
@@ -723,6 +742,17 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "util-linux-extra" "$f" || { echo "ERROR M5.67 util-linux-extra missing in $f" >&2; exit 1; }
 done
 echo "M5.67 BT serial1/hsuart0 alias + util-linux-extra hwclock OK"
+# M5.68 out/ cleanup: prune old versions, intermediates in src/,
+# sha256 only the kept files.
+grep -q "prune_out()" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 prune_out missing" >&2; exit 1; }
+grep -q 'Image-\*' "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 Image prune missing" >&2; exit 1; }
+grep -q 'initramfs-\*.cpio.gz' "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 initramfs prune missing" >&2; exit 1; }
+grep -q 'README-TEST\*.md' "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 README prune missing" >&2; exit 1; }
+grep -q 'SRC/initramfs.cpio.gz' "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 initramfs not in src" >&2; exit 1; }
+grep -q "sha256sum boot.img vendor_boot.img vbmeta-disabled.img" "$REPO/scripts/setup-and-build.sh" || { echo "ERROR M5.68 sha kept-only missing" >&2; exit 1; }
+if grep -qE 'sha256sum [*] >' "$REPO/scripts/setup-and-build.sh"; then echo "ERROR M5.68 sha still globs all out files" >&2; exit 1; fi
+if grep -q 'OUT/Image[-]' "$REPO/scripts/setup-and-build.sh"; then echo "ERROR M5.68 versioned Image still copied to out" >&2; exit 1; fi
+echo "M5.68 out cleanup prune old Image/initramfs/dtb/README + sha kept-only OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1003,7 +1033,7 @@ echo "LP synthetic test OK: vendor_b extent $LP_OUT (metadata@12288 exact)"
 printf 'root::0:0:root:/root:/bin/sh\n' > "$ROOT/etc/passwd"
 printf 'root:x:0:\n' > "$ROOT/etc/group"
 (cd "$ROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
-  > "$OUT/initramfs-$VER.cpio.gz")
+  > "$SRC/initramfs.cpio.gz")
 
 log "Packaging boot images (header v3)"
 VROOT="$SRC/vendor-ramdisk"; mkdir -p "$VROOT"  # reused, no clean
@@ -1011,33 +1041,32 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 (cd "$VROOT" && find . -print0 | cpio --null -o -H newc 2>/dev/null | gzip -9 \
   > "$SRC/vendor-ramdisk.cpio.gz")
 
-cp "$K/arch/arm64/boot/Image" "$OUT/Image-$VER"
-cp "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
-   "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb"
-cp "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" "$OUT/"
-cp "$REPO/config/oscaro-m5.14.config" "$OUT/"
-cp "$REPO/docs/README-TEST-M5.67.md" "$REPO/docs/README-TEST-M5.66.md" "$REPO/docs/README-TEST-M5.65.md" "$REPO/docs/README-TEST-M5.63.md" "$REPO/docs/README-TEST-M5.62.md" "$REPO/docs/README-TEST-M5.61.md" "$REPO/docs/README-TEST-M5.60.md" "$REPO/docs/README-TEST-M5.59.md" "$REPO/docs/README-TEST-M5.58.md" "$REPO/docs/README-TEST-M5.57.md" "$REPO/docs/README-TEST-M5.56.md" "$REPO/docs/README-TEST-M5.55.md" "$REPO/docs/README-TEST-M5.54.md" "$REPO/scripts/pc-usb-internet.sh" "$REPO/docs/README-TEST-M5.53.md" "$REPO/docs/README-TEST-M5.52.md" "$REPO/docs/ROOTFS-CHANGES.md" "$REPO/docs/README-TEST-M5.51.md" "$REPO/docs/README-TEST-M5.50.md" "$REPO/docs/COLOR-BARS.md" "$REPO/scripts/flash.sh" "$REPO/scripts/color-bars.py" "$OUT/" 2>/dev/null || true
+# M5.68: intermediates stay in src/ + kernel tree, never out/.
+# Prune again, then copy only latest README + needed scripts.
+prune_out
+cp "$REPO/docs/README-TEST-M5.68.md" "$REPO/scripts/flash.sh" \
+   "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
+chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
 # M5.43: loglevel=7, no ignore_loglevel/initcall_debug (printk flood).
 # M5.46: GPU on by default; cmdline oscaro.gpu=1 makes init extract
 # zap + rebind. OSCARO_GPU=0 omits it (DT disabled above, pixman).
 CMDLINE="console=tty0 consoleblank=0 fbcon=map:0 clk_ignore_unused pd_ignore_unused console=ttyMSM0,115200n8 earlycon=qcom_geni,0x04c8c000 loglevel=7 printk.devkmsg=on panic=0 oops=panic rdinit=/init log_buf_len=1M"
 [ "${OSCARO_GPU:-1}" = 0 ] || CMDLINE="$CMDLINE oscaro.gpu=1"
-# Standard names only, overwritten each build. Remove old versioned
-# images so out/ holds exactly one boot/vendor_boot (stale m5.14 pick bug).
-rm -f "$OUT"/boot-oscaro-*.img "$OUT"/vendor_boot-oscaro-*.img
+# Standard names only, overwritten each build (prune_out above
+# already removed old versioned images/intermediates).
 python3 "$REPO/scripts/mkbootimg_oscaro.py" boot \
-  --kernel "$OUT/Image-$VER" --ramdisk "$OUT/initramfs-$VER.cpio.gz" \
+  --kernel "$K/arch/arm64/boot/Image" --ramdisk "$SRC/initramfs.cpio.gz" \
   --cmdline "$CMDLINE" -o "$OUT/boot.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" vendor \
   --ramdisk "$SRC/vendor-ramdisk.cpio.gz" \
-  --dtb "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
+  --dtb "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
   --cmdline "" -o "$OUT/vendor_boot.img"
 python3 "$REPO/scripts/mkbootimg_oscaro.py" verify \
   "$OUT/boot.img" "$OUT/vendor_boot.img"
-dtc -I dtb -O dts -o /dev/null "$OUT/sm6375-oneplus-nord-ce2-lite-$VER.dtb" \
+dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-ce2-lite.dtb" \
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum * > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. Test on the INACTIVE slot only — see docs/README-TEST.md"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.68.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.68 + flash/pc-usb scripts only"
