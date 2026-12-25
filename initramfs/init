@@ -1582,7 +1582,8 @@ ExecStart=/usr/local/sbin/oscaro-session-launcher
 ExecStartPost=
 TTYPath=/dev/tty7
 UtmpIdentifier=tty7
-ExecStartPre=-/usr/bin/chvt 7
+# M5.72 chvt ExecStartPre REMOVED: hung in start-pre (PID stuck, no Phosh).
+# Session active via PAMName=login+UtmpIdentifier=tty7+TTYPath; slider via gsd-power/uaccess.
 TTYReset=no
 TTYVHangup=no
 TTYVTDisallocate=no
