@@ -875,6 +875,9 @@ for pkg in plasma-keyboard maliit-keyboard; do
   fi
 done
 [ -n "$kb" ] && echo "keyboard OK: $kb" || echo "WARN no on-screen keyboard installed (optional, BT/slider unaffected)"
+# M5.80 Plymouth boot animation, optional like keyboard:
+# missing/failed = plain boot, never fatal to BT/slider.
+apt-get install -y --no-install-recommends plymouth plymouth-themes || echo "WARN plymouth install failed (optional, plain boot)"
 fail=""
 for pkg in bluez powerdevil rfkill upower polkitd gnome-settings-daemon util-linux-extra; do
   dpkg -l "$pkg" 2>/dev/null | grep -q '^ii' || fail="$fail $pkg"
@@ -1116,3 +1119,170 @@ mkdir -p "$R/var/lib/apt/lists/partial" "$R/var/cache/apt/archives/partial"
 echo overlay-ok
 ls -l "$R/usr/local/sbin/oscaro-phosh-"* "$R/usr/bin/sudo" "$R/usr/bin/gnome-session"
 cat "$R/etc/apt/sources.list" "$R/etc/apt/apt.conf.d/99oscaro"
+
+# M5.80 Kali boot animation (Plymouth theme "oscaro").
+# Custom busybox initramfs carries no plymouth binary/libs,
+# so splash starts under systemd from the rootfs (fbcon
+# logs show until then; no quiet added, logs stay visible
+# for debugging). Theme+conf+helpers rewritten every boot.
+# Fallback: plymouth missing/failing = plain boot, GUI
+# untouched (no Requires, timeouts on start AND quit,
+# quit ordered Before phosh so phoc gets DRM master).
+mkdir -p "$R/usr/share/plymouth/themes/oscaro" "$R/etc/plymouth" "$R/usr/local/sbin"
+cat > "$R/usr/share/plymouth/themes/oscaro/oscaro.plymouth" <<'EOPL'
+[Plymouth Theme]
+Name=oscaro Kali
+Description=Kali NetHunter Pro boot animation for oscaro
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/oscaro
+ScriptFile=/usr/share/plymouth/themes/oscaro/oscaro.script
+EOPL
+cat > "$R/usr/share/plymouth/themes/oscaro/oscaro.script" <<'EOPS'
+# oscaro Kali boot animation: dark bg, KALI wordmark,
+# pulsing subtitle, progress bar driven by boot progress
+# with a time-based fallback sweep.
+Window.SetBackgroundTopColor(0.02, 0.03, 0.06);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+cx = Window.GetWidth() / 2;
+cy = Window.GetHeight() / 2;
+
+logo = Image.Text("KALI", 0.35, 0.75, 1.0, 1, "Sans Bold 96");
+logo_sprite = Sprite(logo);
+logo_sprite.SetX(cx - logo.GetWidth() / 2);
+logo_sprite.SetY(cy - logo.GetHeight());
+
+sub = Image.Text("NetHunter Pro - oscaro", 0.85, 0.9, 0.95, 1, "Sans 28");
+sub_sprite = Sprite(sub);
+sub_sprite.SetX(cx - sub.GetWidth() / 2);
+sub_sprite.SetY(cy + 20);
+
+bar_y = cy + 110;
+progress = 0;
+ticks = 0;
+bar_sprite = Sprite();
+last_cells = -1;
+
+fun draw_bar(frac) {
+  if (frac < 0) frac = 0;
+  if (frac > 1) frac = 1;
+  cells = Math.Int(frac * 40);
+  if (cells == last_cells) return;
+  last_cells = cells;
+  text = "";
+  for (i = 0; i < cells; i++) text += "█";
+  for (i = cells; i < 40; i++) text += "░";
+  img = Image.Text(text, 0.35, 0.75, 1.0, 1, "Sans 24");
+  bar_sprite.SetImage(img);
+  bar_sprite.SetX(cx - img.GetWidth() / 2);
+  bar_sprite.SetY(bar_y);
+}
+draw_bar(0.02);
+
+fun refresh() {
+  ticks++;
+  sub_sprite.SetOpacity(0.55 + 0.45 * Math.Sin(ticks / 8));
+  if (progress <= 0.02 && ticks % 5 == 0) {
+    draw_bar(0.02 + 0.9 * ((ticks % 150) / 150));
+  }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+fun boot_progress(duration, frac) {
+  progress = frac;
+  draw_bar(frac);
+}
+Plymouth.SetBootProgressFunction(boot_progress);
+
+fun message(text) {
+  msg = Image.Text(text, 0.7, 0.75, 0.8, 1, "Sans 20");
+  msg_sprite = Sprite(msg);
+  msg_sprite.SetX(cx - msg.GetWidth() / 2);
+  msg_sprite.SetY(bar_y + 40);
+}
+Plymouth.SetMessageFunction(message);
+EOPS
+cat > "$R/etc/plymouth/plymouthd.conf" <<'EOPC'
+[Daemon]
+Theme=oscaro
+ShowDelay=0
+DeviceTimeout=5
+EOPC
+cat > "$R/usr/local/sbin/oscaro-plymouth" <<'EOPH'
+#!/bin/sh
+# M5.80 oscaro-plymouth start|quit|status. Fail-soft:
+# plymouth absent/failing never blocks boot or GUI.
+exec >>/var/log/oscaro-plymouth.log 2>&1
+echo "oscaro-plymouth $1 $(date -u)"
+case "$1" in
+start)
+  command -v plymouthd >/dev/null 2>&1 || { echo "plymouthd missing, plain boot (oscaro-plymouth-install)"; exit 0; }
+  [ -f /usr/share/plymouth/themes/oscaro/oscaro.plymouth ] || { echo "oscaro theme missing, plain boot"; exit 0; }
+  timeout 5 plymouthd --mode=boot --pid-file=/run/plymouth/pid || { echo "plymouthd start rc=$?, plain boot"; exit 0; }
+  timeout 5 plymouth show-splash || echo "show-splash rc=$?"
+  echo "splash shown"
+  ;;
+quit)
+  command -v plymouth >/dev/null 2>&1 || exit 0
+  timeout 5 plymouth quit || echo "plymouth quit rc=$?"
+  echo "splash quit (DRM free for phoc)"
+  ;;
+status)
+  command -v plymouth >/dev/null 2>&1 && timeout 5 plymouth --ping && echo "plymouth running" || echo "plymouth not running"
+  ls -l /usr/share/plymouth/themes/oscaro/ 2>&1; cat /etc/plymouth/plymouthd.conf 2>&1
+  ;;
+*) echo "usage: oscaro-plymouth start|quit|status"; exit 1;;
+esac
+exit 0
+EOPH
+cat > "$R/usr/local/sbin/oscaro-plymouth-install" <<'EOPI'
+#!/bin/sh
+# M5.80 install Plymouth + oscaro theme (optional, fail-soft).
+[ "$(id -u)" = 0 ] || { echo "ERROR run as root" >&2; exit 1; }
+oscaro-clock 2>/dev/null || /usr/local/sbin/oscaro-clock 2>/dev/null || echo "WARN oscaro-clock failed"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update || echo "WARN apt update failed, trying install anyway"
+for pkg in plymouth plymouth-themes; do
+  echo "== install $pkg (optional) =="
+  apt-get install -y --no-install-recommends "$pkg" || echo "WARN $pkg install failed"
+done
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme oscaro || echo "WARN set-default-theme failed (plymouthd.conf already Theme=oscaro)"
+fi
+dpkg -l plymouth 2>/dev/null | grep '^ii' || { echo "ERROR plymouth still missing, boot stays plain (GUI unaffected)"; exit 1; }
+echo "OK plymouth installed, theme oscaro. Reboot to see Kali boot animation."
+EOPI
+chmod 755 "$R/usr/local/sbin/oscaro-plymouth" "$R/usr/local/sbin/oscaro-plymouth-install"
+cat > "$R/etc/systemd/system/oscaro-plymouth.service" <<'EOPU'
+[Unit]
+Description=oscaro Kali boot animation (Plymouth)
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=phosh.service graphical.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=10
+ExecStart=/usr/local/sbin/oscaro-plymouth start
+[Install]
+WantedBy=graphical.target
+EOPU
+cat > "$R/etc/systemd/system/oscaro-plymouth-quit.service" <<'EOPQ'
+[Unit]
+Description=Quit oscaro Plymouth splash before GUI
+DefaultDependencies=no
+After=oscaro-plymouth.service
+Before=phosh.service
+[Service]
+Type=oneshot
+TimeoutStartSec=10
+ExecStart=/usr/local/sbin/oscaro-plymouth quit
+[Install]
+WantedBy=graphical.target
+EOPQ
+mkdir -p "$R/etc/systemd/system/graphical.target.wants"
+ln -sf /etc/systemd/system/oscaro-plymouth.service "$R/etc/systemd/system/graphical.target.wants/oscaro-plymouth.service"
+ln -sf /etc/systemd/system/oscaro-plymouth-quit.service "$R/etc/systemd/system/graphical.target.wants/oscaro-plymouth-quit.service"
+touch "$R/var/log/oscaro-plymouth.log" 2>/dev/null; chmod 666 "$R/var/log/oscaro-plymouth.log" 2>/dev/null
+echo "OSCARO M5.80 plymouth theme oscaro written (plymouthd in rootfs: $([ -x "$R/usr/sbin/plymouthd" ] || [ -x "$R/sbin/plymouthd" ] && echo yes || echo no-fallback-plain-boot))"
