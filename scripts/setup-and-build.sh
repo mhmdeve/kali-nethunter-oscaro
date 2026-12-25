@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.72"
+VER="${KVER}-oscaro-m5.73"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -829,6 +829,22 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "M5.72 chvt ExecStartPre REMOVED" "$f" || { echo "ERROR M5.72 chvt removal missing in $f" >&2; exit 1; }
 done
 echo "M5.72 chvt ExecStartPre removed, PAM/Utmp session OK"
+# M5.73 lockscreen seen then back to login/console: phosh
+# exit killed phoc session; debug flood; 1971->2026 clock
+# jump mid-session; seatd race; getty on tty7.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "restart in-session" "$f" || { echo "ERROR M5.73 phosh in-session restart missing in $f" >&2; exit 1; }
+  grep -q "crash-loop pixman fallback" "$f" || { echo "ERROR M5.73 pixman crash fallback missing in $f" >&2; exit 1; }
+  grep -q "waiting seatd.sock" "$f" || { echo "ERROR M5.73 seatd wait missing in $f" >&2; exit 1; }
+  grep -q "timeout 2 chvt 7" "$f" || { echo "ERROR M5.73 timeout chvt missing in $f" >&2; exit 1; }
+  grep -q "NAutoVTs=0" "$f" || { echo "ERROR M5.73 logind NAutoVTs missing in $f" >&2; exit 1; }
+  grep -q "getty@tty7" "$f" || { echo "ERROR M5.73 getty tty7 mask missing in $f" >&2; exit 1; }
+  grep -q "coredumpctl list" "$f" || { echo "ERROR M5.73 gui-log coredump missing in $f" >&2; exit 1; }
+  if grep -q "WLR_DEBUG=1" "$f"; then echo "ERROR M5.73 WLR_DEBUG flood remains in $f" >&2; exit 1; fi
+  if grep -q "G_MESSAGES_DEBUG=all" "$f"; then echo "ERROR M5.73 G_MESSAGES_DEBUG flood remains in $f" >&2; exit 1; fi
+done
+grep -q "1798156800" "$REPO/initramfs/init" || { echo "ERROR M5.73 clock floor missing in init" >&2; exit 1; }
+echo "M5.73 phosh in-session restart + pixman crash fallback + clock floor + seat/VT OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1120,7 +1136,7 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 # M5.68: intermediates stay in src/ + kernel tree, never out/.
 # Prune again, then copy only latest README + needed scripts.
 prune_out
-cp "$REPO/docs/README-TEST-M5.72.md" "$REPO/scripts/flash.sh" \
+cp "$REPO/docs/README-TEST-M5.73.md" "$REPO/scripts/flash.sh" \
    "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
 chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
@@ -1144,5 +1160,5 @@ dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.72.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.70 + flash/pc-usb scripts only"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.73.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.73 + flash/pc-usb scripts only"

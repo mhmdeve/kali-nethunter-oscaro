@@ -18,13 +18,16 @@ rm -f "$R/etc/ld.so.preload" "$R/usr/bin/qemu-aarch64-static"
 mkdir -p "$R/usr/local/sbin" "$R/etc/systemd/system/phosh.service.d" "$R/etc/systemd/system.conf.d" "$R/var/log/journal" "$R/etc/systemd/journald.conf.d"
 cat > "$R/usr/local/sbin/oscaro-phosh-debug" <<'EOP'
 #!/bin/sh
+# M5.73 lockscreen->login crash loop: rotate huge debug log,
+# drop WLR_DEBUG/G_MESSAGES_DEBUG flood (5MB log, slow unlock)
+[ -f /var/log/oscaro-phosh.log ] && [ "$(stat -c%s /var/log/oscaro-phosh.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv -f /var/log/oscaro-phosh.log /var/log/oscaro-phosh.log.1 2>/dev/null
 exec >>/var/log/oscaro-phosh.log 2>&1
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
 ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
-export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1 WLR_DEBUG=1 G_MESSAGES_DEBUG=all
+export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1
 if [ ! -f /etc/oscaro-gpu-ok ]; then
   echo "OSCARO M5.40 GPU absent, pixman fallback, render node blocked"
   export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
@@ -38,15 +41,30 @@ ls -l /usr/local/sbin/oscaro-phosh-session; [ -x /usr/local/sbin/oscaro-phosh-se
 # EVERYTHING, revert previous DPI: stock phoc.ini only
 # (300% default), oscaro-phoc.ini removed every boot below,
 # gmobile cutout kept. Fallback private bus.
+# M5.73 seat: wait for seatd socket (race = phoc exit to login)
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/seatd.sock ] && break; echo "waiting seatd.sock $i"; sleep 1; done
+ls -l /run/seatd.sock 2>&1 || echo "ERROR seatd.sock missing"
+# M5.73 crash-loop fallback: 2 fast phoc exits (<60s, e.g. GPU
+# crash on unlock) -> pixman/llvmpipe next start, never login loop
+CRASHES=$(cat /tmp/oscaro-phosh-crashes 2>/dev/null || echo 0)
+case "$CRASHES" in ''|*[!0-9]*) CRASHES=0;; esac
+echo "oscaro-phosh crashes=$CRASHES gpu-ok=$([ -f /etc/oscaro-gpu-ok ] && echo 1 || echo 0)"
+if [ "$CRASHES" -ge 2 ]; then
+  echo "OSCARO M5.73 crash-loop pixman fallback"
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+fi
 PHOC_INI=/usr/share/phosh/phoc.ini
 echo "phoc ini=$PHOC_INI backlight: $(ls -l /sys/class/backlight/*/brightness 2>&1)"
+START=$(date +%s)
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-  /usr/bin/phoc -v -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+  /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
 else
-  dbus-run-session -- /usr/bin/phoc -v -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+  dbus-run-session -- /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
 fi
-RC=$?; echo "=== phoc exited rc=$RC $(date) ==="; sync; exit $RC
+RC=$?; DUR=$(( $(date +%s) - START )); echo "=== phoc exited rc=$RC dur=${DUR}s crashes=$CRASHES $(date) ==="
+if [ "$DUR" -lt 60 ]; then echo $((CRASHES+1)) > /tmp/oscaro-phosh-crashes; else echo 0 > /tmp/oscaro-phosh-crashes; fi
+sync; exit $RC
 EOP
 cat > "$R/usr/local/sbin/oscaro-phosh-session" <<'EOS'
 #!/bin/sh
@@ -65,7 +83,18 @@ systemctl --user --no-pager status gsd-power.service 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
 /usr/bin/squeekboard &
 echo "squeekboard pid $!"
-exec /usr/libexec/phosh
+# M5.73 phosh crash (unlock/clock-jump) used to exit session ->
+# phoc -E child dead -> phoc exits -> login/console screen.
+# Restart phosh inside same compositor; lockscreen returns,
+# never console. 5 fast tries then let service restart phoc.
+n=0
+while [ "$n" -lt 5 ]; do
+  /usr/libexec/phosh; rc=$?; n=$((n+1))
+  echo "=== phosh exited rc=$rc try=$n $(date), restart in-session ==="; sync
+  [ "$n" -lt 5 ] && sleep 2
+done
+echo "ERROR phosh exited 5x, exiting session for phoc restart"
+exit ${rc:-1}
 EOS
 chmod 755 "$R/usr/local/sbin/oscaro-phosh-debug" "$R/usr/local/sbin/oscaro-phosh-session"
 sh -n "$R/usr/local/sbin/oscaro-phosh-debug"; sh -n "$R/usr/local/sbin/oscaro-phosh-session"
@@ -178,6 +207,9 @@ for b in /sys/class/backlight/*/brightness; do
   echo "oscaro-gui backlight cur=$cur max=$max sel=$SEL date=$(date -u)" >>/var/log/oscaro-phosh.log 2>/dev/null
   [ "${cur:-0}" = 0 ] && [ -n "$max" ] && echo $((max*80/100)) > "$b" 2>/dev/null
 done
+# M5.73 VT7 active for logind session, timeout-guarded
+# (ExecStartPre chvt hung M5.72; here max 2s, never blocks GUI)
+timeout 2 chvt 7 2>/dev/null || echo "oscaro-gui chvt7 timeout/failed rc=$?" >>/var/log/oscaro-phosh.log 2>/dev/null
 case "$SEL" in
   plasma|kde) exec /usr/local/sbin/oscaro-plasma-session ;;
   *) exec /usr/local/sbin/oscaro-phosh-debug ;;
@@ -832,6 +864,8 @@ echo "M5.51 userspace: oscaro-grow + grow-rootfs service written"
 mkdir -p "$R/etc/systemd/logind.conf.d"
 cat > "$R/etc/systemd/logind.conf.d/oscaro.conf" <<'EOL'
 [Login]
+NAutoVTs=0
+ReserveVT=7
 HandlePowerKey=ignore
 HandlePowerKeyLongPress=ignore
 HandleSuspendKey=ignore
@@ -853,6 +887,9 @@ echo "== procs =="; pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || true
 echo "== dri/backlight/date =="; ls -l /dev/dri/ /etc/oscaro-gpu-ok 2>&1; cat /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness 2>&1; date -u; hwclock -r 2>&1
 echo "== phosh log =="; tail -n 60 /var/log/oscaro-phosh.log
 echo "== plasma log =="; tail -n 30 /var/log/oscaro-plasma.log
+echo "== crashes/coredump/sessions =="; cat /tmp/oscaro-phosh-crashes 2>/dev/null; coredumpctl list --no-pager 2>&1 | tail -10; loginctl list-sessions 2>&1; ls -l /run/seatd.sock 2>&1
+echo "== phosh errors =="; grep -iE "critical|assert|segfault|exited rc|ERROR|crash-loop" /var/log/oscaro-phosh.log 2>/dev/null | tail -30
+echo "== gpu dmesg =="; dmesg 2>/dev/null | grep -iE "adreno|gpu.*fault|hangcheck|ringbuffer" | tail -20
 echo "== journal =="; journalctl -b -u phosh -u seatd --no-pager 2>&1 | tail -n 60
 EOGL
 chmod 755 "$R/usr/local/sbin/oscaro-gui-log"
@@ -862,6 +899,7 @@ rm -f "$R/etc/systemd/system/multi-user.target.wants/oscaro-watchdog.service"
 rm -f "$R/etc/systemd/system/display-manager.service"
 ln -sf /dev/null "$R/etc/systemd/system/gdm3.service"
 ln -sf /dev/null "$R/etc/systemd/system/gdm.service"
+ln -sf /dev/null "$R/etc/systemd/system/getty@tty7.service"
 # sudo fixed
 chown root:root "$R/usr/bin/sudo"; chmod 4755 "$R/usr/bin/sudo"
 # no credentials: wifi/NM connections, histories, ssh host keys regenerated on device? keep host keys out
