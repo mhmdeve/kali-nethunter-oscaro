@@ -53,6 +53,15 @@
 	qcom,msm-id = <507 0x10000>;
 	qcom,board-id = <0x1000B 0>;
 	chassis-type = "handset";
+	/* M5.67 BT: qcom_geni_serial needs serial alias for line;
+	 * without it probe fails "Invalid line -19" (-ENODEV) and
+	 * serdev bluetooth child never binds (Hamza log, serdev
+	 * empty). Downstream blair.dtsi:51 hsuart0=&qupv3_se1_4uart
+	 * (4a84000); mainline uart1 is same SE. serial1 line=1. */
+	aliases {
+		serial1 = &uart1;
+		hsuart0 = &uart1;
+	};
 
 	chosen {
 		/* M5.43: no initcall_debug/loglevel=8 - printk flood made
