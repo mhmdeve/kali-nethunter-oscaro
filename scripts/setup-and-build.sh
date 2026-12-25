@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.68"
+VER="${KVER}-oscaro-m5.69"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -731,7 +731,7 @@ grep -A2 "&pmk8350_rtc" "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" | grep -q '
 grep -A2 "&pm6125_rtc" "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" | grep -q 'status = "disabled"' || { echo "ERROR M5.66 pm6125_rtc not disabled" >&2; exit 1; }
 for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "M5.66 clock first" "$f" || { echo "ERROR M5.66 clock-first missing in $f" >&2; exit 1; }
-  grep -q "hwclock -w" "$f" || { echo "ERROR M5.66 hwclock missing in $f" >&2; exit 1; }
+  grep -q "hwclock --systohc" "$f" || { echo "ERROR M5.66 hwclock missing in $f" >&2; exit 1; }
   grep -q "lock-frontend" "$f" || { echo "ERROR M5.66 dpkg dirs missing in $f" >&2; exit 1; }
 done
 echo "M5.66 pmk8350 RTC + clock-first bluez install + dpkg dirs OK"
@@ -753,6 +753,18 @@ grep -q "sha256sum boot.img vendor_boot.img vbmeta-disabled.img" "$REPO/scripts/
 if grep -qE 'sha256sum [*] >' "$REPO/scripts/setup-and-build.sh"; then echo "ERROR M5.68 sha still globs all out files" >&2; exit 1; fi
 if grep -q 'OUT/Image[-]' "$REPO/scripts/setup-and-build.sh"; then echo "ERROR M5.68 versioned Image still copied to out" >&2; exit 1; fi
 echo "M5.68 out cleanup prune old Image/initramfs/dtb/README + sha kept-only OK"
+# M5.69 upower 217/USER namespacing + RTC allow-set-time +
+# oscaro-clock HTTP-Date (curl/wget/python3) + boot service.
+grep -A8 "&pmk8350_rtc" "$REPO/dts/sm6375-oneplus-nord-ce2-lite.dts" | grep -q "allow-set-time" || { echo "ERROR M5.69 pmk8350 allow-set-time missing" >&2; exit 1; }
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "DynamicUser=no" "$f" || { echo "ERROR M5.69 upower DynamicUser missing in $f" >&2; exit 1; }
+  grep -q "PrivateUsers=false" "$f" || { echo "ERROR M5.69 upower PrivateUsers missing in $f" >&2; exit 1; }
+  grep -q "ProtectSystem=false" "$f" || { echo "ERROR M5.69 upower ProtectSystem missing in $f" >&2; exit 1; }
+  grep -q "oscaro-clock" "$f" || { echo "ERROR M5.69 oscaro-clock missing in $f" >&2; exit 1; }
+  grep -q "hwclock --systohc --utc --verbose" "$f" || { echo "ERROR M5.69 hwclock verbose missing in $f" >&2; exit 1; }
+  if grep -q "^ProtectSystem=strict" "$f"; then echo "ERROR M5.69 upower ProtectSystem=strict remains in $f" >&2; exit 1; fi
+done
+echo "M5.69 upower no-namespace + RTC allow-set-time + oscaro-clock OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1044,7 +1056,7 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 # M5.68: intermediates stay in src/ + kernel tree, never out/.
 # Prune again, then copy only latest README + needed scripts.
 prune_out
-cp "$REPO/docs/README-TEST-M5.68.md" "$REPO/scripts/flash.sh" \
+cp "$REPO/docs/README-TEST-M5.69.md" "$REPO/scripts/flash.sh" \
    "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
 chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
@@ -1068,5 +1080,5 @@ dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.68.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.68 + flash/pc-usb scripts only"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.69.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.69 + flash/pc-usb scripts only"

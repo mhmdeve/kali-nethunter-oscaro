@@ -155,6 +155,11 @@
  * device (probe -1), disable it so pmk8350 is rtc0. */
 &pmk8350_rtc {
 	status = "okay";
+	/* M5.69: rtc-pm8xxx without allow-set-time stores an
+	 * offset in NVMEM/UEFI instead of writing RTC regs;
+	 * no offset cell here, so hwclock -w failed and the
+	 * raw counter read 1971-05-01 (Hamza). Write regs. */
+	allow-set-time;
 };
 &pm6125_rtc {
 	status = "disabled";

@@ -760,9 +760,24 @@ StartLimitBurst=5
 StateDirectory=upower
 ExecStartPre=+/bin/mkdir -p /var/lib/upower
 ExecStartPre=+/bin/chown root:root /var/lib/upower
-ProtectSystem=strict
-ReadWritePaths=/var/lib/upower
+# M5.69: 217/USER "Failed to set up user namespacing:
+# Operation not permitted" (Hamza) - upstream sandbox
+# (DynamicUser/PrivateUsers/Protect*) cannot run here.
+# Run plain root, no namespaces.
+DynamicUser=no
+User=root
+Group=root
+PrivateUsers=false
+PrivateTmp=false
+ProtectSystem=false
+ProtectHome=false
 ProtectKernelTunables=false
+ProtectControlGroups=false
+ProtectHostname=false
+LockPersonality=false
+RestrictNamespaces=
+SystemCallFilter=
+ReadWritePaths=/var/lib/upower
 TimeoutStartSec=60
 Restart=on-failure
 RestartSec=5
@@ -1017,7 +1032,67 @@ cat /etc/polkit-1/rules.d/49-oscaro-kali.rules 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1; loginctl show-session $(loginctl list-sessions --no-legend 2>/dev/null | awk 'NR==1{print $1}') -p Active -p Seat -p Type 2>&1
 echo "== dmesg =="; dmesg | grep -iE "ili7807s: bl|backlight" | tail -20
 EOBL
-      cat > "/mnt/root/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
+cat > "/mnt/root/usr/local/sbin/oscaro-clock" <<'EOCLOCK'
+#!/bin/sh
+# oscaro-clock: set system clock from HTTP Date, write RTC.
+# RTC raw counter reads 1971 until set; apt sqv rejects
+# InRelease "Not live until" while clock behind. Try curl,
+# wget, python3 against several hosts, validate year, fail
+# loud. Also run at boot (oscaro-clock.service) + timesyncd.
+echo "clock before: $(date -u) rtc: $(hwclock -r 2>&1)"
+hdr=""
+for url in http://kali.download/kali/dists/kali-rolling/InRelease \
+           http://deb.debian.org/debian/dists/bookworm/InRelease \
+           http://connectivitycheck.gstatic.com/generate_204 \
+           http://neverssl.com/; do
+  if command -v curl >/dev/null 2>&1; then
+    hdr=$(curl -sI --max-time 10 "$url" 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate:[[:space:]]*//p' | head -1)
+  fi
+  if [ -z "$hdr" ] && command -v wget >/dev/null 2>&1; then
+    hdr=$(wget -q -S --spider --timeout=10 "$url" 2>&1 | tr -d '\r' | sed -n 's/^[[:space:]]*[Dd]ate:[[:space:]]*//p' | head -1)
+  fi
+  if [ -z "$hdr" ] && command -v python3 >/dev/null 2>&1; then
+    hdr=$(python3 -c "import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1],timeout=10).headers.get('Date',''))" "$url" 2>/dev/null)
+  fi
+  [ -n "$hdr" ] && echo "HTTP Date $hdr from $url" && break
+  echo "no Date header from $url"
+done
+if [ -n "$hdr" ]; then
+  date -u -s "$hdr" || echo "ERROR date -s failed: $hdr" >&2
+else
+  echo "ERROR no HTTP Date from any host (WiFi up? oscaro-wifi scan)" >&2
+fi
+echo "clock after: $(date -u)"
+if [ "$(date -u +%Y)" -lt 2026 ]; then
+  echo "ERROR clock still behind: $(date -u)" >&2; exit 1
+fi
+timedatectl set-ntp true 2>/dev/null
+systemctl restart systemd-timesyncd 2>/dev/null || true
+if hwclock --systohc --utc --verbose; then
+  echo "RTC written OK: $(hwclock -r 2>&1)"
+else
+  echo "ERROR hwclock --systohc failed rc=$? (allow-set-time DT? ls -l /dev/rtc*)" >&2
+  ls -l /dev/rtc* 2>&1; dmesg | grep -i rtc | tail -10
+  exit 1
+fi
+EOCLOCK
+      chmod 755 "/mnt/root/usr/local/sbin/oscaro-clock"
+      mkdir -p "/mnt/root/usr/local/bin"; ln -sf /usr/local/sbin/oscaro-clock "/mnt/root/usr/local/bin/oscaro-clock" 2>/dev/null
+      cat > "/mnt/root/etc/systemd/system/oscaro-clock.service" <<'EOCS'
+[Unit]
+Description=Oscar o HTTP-Date clock + RTC write
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oscaro-clock
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOCS
+      ln -sf /etc/systemd/system/oscaro-clock.service \
+        "/mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-clock.service"
+            cat > "/mnt/root/usr/local/sbin/oscaro-fix-bt-brightness" <<'EOFIX'
 #!/bin/sh
 # oscaro-fix-bt-brightness: install daemons Plasma slider/BT need.
 # His manual apt line omitted these (--no-install-recommends).
@@ -1032,11 +1107,10 @@ echo "date: $(date -u)"; timedatectl set-ntp true 2>/dev/null
 # Set clock from HTTP Date header, persist to RTC.
 mkdir -p /var/lib/dpkg /var/cache/apt/archives/partial /var/lib/apt/lists/partial
 touch /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock
-for url in http://kali.download/kali/dists/kali-rolling/InRelease http://deb.debian.org/debian/dists/bookworm/InRelease; do
-  hdr=$(wget -q -S --spider "$url" 2>&1 | grep -i '^  Date:' | head -1 | sed 's/^  Date: //')
-  [ -n "$hdr" ] && date -u -s "$hdr" && echo "clock set from $url: $(date -u)" && break
-done
-hwclock -w 2>/dev/null && echo "RTC written: $(hwclock -r 2>/dev/null)" || echo "WARN hwclock write failed"
+# M5.69: wget-only '^  Date:' grep never matched on device
+# (clock stayed Dec 24, sqv still rejected). oscaro-clock
+# tries curl/wget/python3, validates, hwclock --systohc -v.
+oscaro-clock || /usr/local/sbin/oscaro-clock || echo "WARN oscaro-clock failed, apt may reject InRelease"
 mkdir -p /etc/apt/apt.conf.d
 printf 'deb http://kali.download/kali kali-rolling main contrib non-free non-free-firmware\n' > /etc/apt/sources.list
 printf 'APT::Sandbox::User "root";\nAcquire::ForceIPv4 "true";\nAcquire::Check-Date "false";\nAcquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99oscaro
@@ -1104,7 +1178,7 @@ for f in /usr/lib/polkit-1/polkit-agent-helper-1 /usr/libexec/polkit-agent-helpe
 done
 oscaro-perms 2>/dev/null || /usr/local/sbin/oscaro-perms 2>/dev/null || true
 systemctl restart polkit.service upower.service NetworkManager.service 2>/dev/null || true
-hwclock -w 2>/dev/null && echo "RTC written: $(hwclock -r 2>/dev/null)" || echo "WARN hwclock still failing"
+oscaro-clock || /usr/local/sbin/oscaro-clock || echo "WARN oscaro-clock still failing"
 echo "OK bluez+powerdevil+upower installed. Now: oscaro-bt --scan"
 echo "restart Plasma for slider: oscaro-session plasma"
 EOFIX
