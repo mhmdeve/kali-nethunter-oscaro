@@ -97,6 +97,13 @@ uname -a; id; apt update
 KeX: NetHunter → KeX Manager → set password → start, connect
 with NetHunter KeX client / VNC.
 
+After chroot install, stop Android MediaScanner indexing the
+whole Kali tree (logcat spam `UNIQUE constraint failed:
+files._data`, battery drain):
+```bash
+bash lineage-nethunter/scripts/fix-media-scanner.sh
+```
+
 ## 4. Test list (report each)
 - `adb shell su -c id` root OK, kernel still L2
 - NetHunter app opens, chroot starts, `apt update` works

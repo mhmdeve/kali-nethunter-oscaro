@@ -109,6 +109,13 @@ bash lineage-nethunter/scripts/fix-chroot-space-check.sh
 ```
 then Install Full in app normally, screen awake.
 
+After chroot install, stop Android MediaScanner indexing the
+whole Kali tree (logcat spam `UNIQUE constraint failed:
+files._data`, battery drain):
+```bash
+bash lineage-nethunter/scripts/fix-media-scanner.sh
+```
+
 ## 5. Test
 - NetHunter terminal: `uname -a; id; apt update`
 - KeX Manager: set password, start, connect VNC client

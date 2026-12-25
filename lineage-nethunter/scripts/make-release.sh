@@ -77,6 +77,7 @@ scripts/build-kernel.sh
 scripts/check-config.sh
 scripts/fetch-sources.sh
 scripts/fix-chroot-space-check.sh
+scripts/fix-media-scanner.sh
 scripts/flash-boot.sh
 scripts/install-chroot.sh
 scripts/make-release.sh

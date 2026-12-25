@@ -59,6 +59,7 @@ bash lineage-nethunter/scripts/patch-magisk.sh      # auto-Magisk patch on PC (o
 bash lineage-nethunter/scripts/flash-boot.sh        # flash current slot [--magisk|--rollback]
 bash lineage-nethunter/scripts/prepare-nethunter.sh # download/push NetHunter minimal+rootfs
 bash lineage-nethunter/scripts/fix-chroot-space-check.sh # Android 17 chroot space-check fix
+bash lineage-nethunter/scripts/fix-media-scanner.sh # .nomedia: stop MediaScanner indexing chroot
 bash lineage-nethunter/scripts/install-chroot.sh    # manual chroot install (fallback)
 bash lineage-nethunter/scripts/make-release.sh      # easy-install release zip for other users
 ```
