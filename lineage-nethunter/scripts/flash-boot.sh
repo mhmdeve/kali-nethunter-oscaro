@@ -16,7 +16,12 @@ esac
 [ -f "$OUT_DIR/stock-vbmeta.img" ] || { echo "ERROR stock-vbmeta.img missing"; exit 1; }
 command -v fastboot >/dev/null || { echo "ERROR fastboot not installed"; exit 1; }
 echo "Waiting for fastboot device (bootloader mode)..."
-fastboot wait-for-device
+# fastboot has no wait-for-device (that's adb); poll `fastboot devices`.
+for _ in $(seq 1 120); do
+  fastboot devices 2>/dev/null | grep -q . && break
+  sleep 1
+done
+fastboot devices 2>/dev/null | grep -q . || { echo "ERROR no fastboot device after 120s (bootloader mode? cable?)"; exit 1; }
 PRODUCT="$(fastboot getvar product 2>&1 | awk -F': ' '/^product:/{print $2}' | tr -d '\r')"
 UNLOCKED="$(fastboot getvar unlocked 2>&1 | awk -F': ' '/^unlocked:/{print $2}' | tr -d '\r')"
 SLOT="$(fastboot getvar current-slot 2>&1 | awk -F': ' '/^current-slot:/{print $2}' | tr -d '\r')"
