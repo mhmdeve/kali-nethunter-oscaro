@@ -1,8 +1,9 @@
 # NetHunter for oscaro (LineageOS based)
 
 Full Kali NetHunter build for OnePlus Nord CE 2 Lite 5G (**oscaro**,
-CPH2381 / CPH2409, SM6375) on top of **LineageOS**, instead of the
-bare-metal Kali port on `main`.
+CPH2381 / CPH2409, SM6375) on top of **LineageOS**. This is the
+active development on **`main`** (2026-12-25). The paused bare-metal
+mainline-Linux Kali port lives on branch **`mainline-linux`**.
 
 No official NetHunter image exists for oscaro, so we build our own:
 LineageOS + NetHunter kernel (this folder) + Kali generic ARM64

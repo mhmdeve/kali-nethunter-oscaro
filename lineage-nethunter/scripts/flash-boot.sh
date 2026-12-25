@@ -1,6 +1,8 @@
 #!/bin/bash
 # Flash repacked NetHunter boot.img to CURRENT slot only (L1 test).
-# Usage: flash-boot.sh [--rollback]
+# Usage: flash-boot.sh [--magisk|--rollback]
+#   (default) unpatched boot-nethunter.img; --magisk = boot-magisk.img
+#   from patch-magisk.sh (PC-patched); --rollback = stock boot.
 # Checks device oscaro/holi + unlocked, shows slot, typed confirmation.
 # Flashes vbmeta (exact stock, disable verity/verification) + boot.
 # Never touches vendor_boot/dtbo/userdata. Rollback = stock boot+vbmeta.
@@ -9,10 +11,11 @@ OUT_DIR="${OSCARO_OUT_DIR:-$HOME/oscaro-lineage/out}"
 MODE="${1:-flash}"
 case "$MODE" in
   flash)    BOOT="$OUT_DIR/boot-nethunter.img" ;;
+  --magisk) BOOT="$OUT_DIR/boot-magisk.img" ;;
   --rollback) BOOT="$OUT_DIR/stock-boot.img" ;;
-  *) echo "usage: $0 [--rollback]"; exit 1 ;;
+  *) echo "usage: $0 [--magisk|--rollback]"; exit 1 ;;
 esac
-[ -f "$BOOT" ] || { echo "ERROR $BOOT missing (run repack-boot.sh)"; exit 1; }
+[ -f "$BOOT" ] || { echo "ERROR $BOOT missing (run repack-boot.sh, and patch-magisk.sh for --magisk)"; exit 1; }
 [ -f "$OUT_DIR/stock-vbmeta.img" ] || { echo "ERROR stock-vbmeta.img missing"; exit 1; }
 command -v fastboot >/dev/null || { echo "ERROR fastboot not installed"; exit 1; }
 echo "Waiting for fastboot device (bootloader mode)..."

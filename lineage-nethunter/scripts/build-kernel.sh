@@ -2,7 +2,12 @@
 # Build oscaro NetHunter kernel locally (incremental, no clean).
 # Needs clang/LLVM + aarch64 toolchain from Lineage tree or distro.
 set -euo pipefail
+# Resolve script dir BEFORE cd: $0 may be relative to repo root
+# (bash lineage-nethunter/scripts/build-kernel.sh), after cd "$KERNEL"
+# that relative path no longer points at this repo.
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
 KERNEL="${1:-$HOME/oscaro-lineage/kernel}"
+case "$KERNEL" in /*) ;; *) KERNEL="$PWD/$KERNEL";; esac
 cd "$KERNEL"
 # OpenSSL 3 hosts without ENGINE (Hamza): 5.4 extract-cert.c links ENGINE_*
 # for PKCS#11 only; PEM path is what module signing uses. Guard it out.
@@ -50,7 +55,6 @@ unset CC LD AR NM OBJCOPY OBJDUMP STRIP
 MAKE_LLVM=(LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
            OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
            CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}")
-HERE="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "${OSCARO_STOCK:-0}" = 1 ]; then echo "OSCARO_STOCK=1: skipping NetHunter config/patches";
 else bash "$HERE/scripts/apply-config.sh" "$KERNEL"; bash "$HERE/scripts/check-config.sh"; fi
 make O=out "${MAKE_LLVM[@]}" vendor/holi-qgki_defconfig

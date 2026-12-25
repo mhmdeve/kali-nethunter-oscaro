@@ -23,7 +23,8 @@ LineageOS ROM, Magisk, and NetHunter are **not** inside:
 - **LineageOS / NetHunter / Magisk downloads**: official sources
   only (links in `DOWNLOADS.txt`), so you get verified, current
   files with their checksums. Kernel is GPL-2.0; source + patches:
-  github.com/mhmdeve/kali-nethunter-oscaro branch `lineage-nethunter`.
+  github.com/mhmdeve/kali-nethunter-oscaro branch `main`
+  (bare-metal mainline port: branch `mainline-linux`).
 
 ## 1. Install LineageOS (exact build)
 Follow https://wiki.lineageos.org/devices/oscaro/install/ with
@@ -49,14 +50,23 @@ Kernel `5.4.302-qgki-...-dirty`. Rollback: flash stock
 vendor_boot (Lineage Recovery lives there).
 
 ## 3. Magisk root (patch OUR boot image)
-1. Install Magisk APK from github.com/topjohnwu/Magisk/releases only.
-2. `adb push boot-nethunter.img /sdcard/Download/`
-3. Magisk → Install → Select and Patch a File →
-   `Download/boot-nethunter.img` (NOT stock boot — that loses
-   NetHunter kernel; never vendor_boot; no init_boot on oscaro).
-4. `adb pull /sdcard/Download/magisk_patched-*.img .`
-5. Bootloader: `fastboot flash boot_<slot> magisk_patched-*.img`
-   (same slot as step 2), reboot. Magisk shows Installed.
+Install Magisk APK v31.1 on the phone (official GitHub release
+only, see DOWNLOADS.txt) — needed as manager either way.
+Patch on PC (auto, official Magisk boot_patch.sh/magiskboot
+extracted from the pinned, sha256-verified APK):
+```bash
+bash scripts/patch-magisk.sh boot-nethunter.img
+# -> ~/oscaro-lineage/out/boot-magisk.img  (or $OSCARO_OUT_DIR)
+fastboot flash boot_<slot> ~/oscaro-lineage/out/boot-magisk.img
+fastboot reboot
+```
+Or patch in the app instead: push `boot-nethunter.img` to
+Download/, Magisk → Install → Select and Patch a File, pull
+`magisk_patched-*.img`, flash same slot. Either way patch OUR
+boot image (NOT stock — that loses the NetHunter kernel; never
+vendor_boot; no init_boot on oscaro). Reboot, Magisk shows
+Installed. PC-patched image is device-unproven until you boot it;
+rollback is stock/unpatched boot to same slot.
 
 ## 4. NetHunter
 Download minimal zip + full rootfs (DOWNLOADS.txt, verify sha256),

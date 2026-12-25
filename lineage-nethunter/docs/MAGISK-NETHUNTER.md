@@ -40,18 +40,23 @@ Download/: minimal zip, `kalifs-full.tar.xz` (renamed copy),
 Critical: patch `boot-nethunter.img` (contains L2 kernel). Patching
 stock boot.img loses NetHunter kernel. Never patch vendor_boot
 (Lineage Recovery lives there). No init_boot on oscaro.
-1. Install Magisk APK (official GitHub release only) on phone.
-2. Magisk → Install → Select and Patch a File →
-   `Download/boot-nethunter.img`. Output:
-   `Download/magisk_patched-*.img`.
-3. PC: `adb pull /sdcard/Download/magisk_patched-*.img ~/oscaro-lineage/out/`
-   (use exact filename shown)
-4. Bootloader mode, flash same slot as L2:
+1. Install Magisk APK v31.1 (official GitHub release only) on
+   phone — manager app needed either way.
+2. Patch on PC automatically (official Magisk `boot_patch.sh` +
+   host `magiskboot` + arm64 payload extracted from pinned
+   sha256-verified APK; downloads APK if not cached):
 ```bash
-fastboot getvar current-slot
-fastboot flash boot_<slot> ~/oscaro-lineage/out/magisk_patched-*.img
-fastboot reboot
+bash lineage-nethunter/scripts/patch-magisk.sh
+# ~/oscaro-lineage/out/boot-nethunter.img -> boot-magisk.img
+bash lineage-nethunter/scripts/flash-boot.sh --magisk
 ```
+   (flash-boot checks product/unlocked/slot, typed FLASH.)
+   App alternative: Magisk → Install → Select and Patch a File →
+   `Download/boot-nethunter.img`, pull `magisk_patched-*.img`,
+   flash `boot_<slot>` (same slot as L2) manually.
+   PC patch note: `PREINITDEVICE` is not set (only the phone app
+   can probe it; an arm64 `magisk --preinit-device` cannot run on
+   PC) — device-unproven until booted, rollback below.
 vbmeta disable flags already flashed in L1/L2, no repeat needed.
 Rollback: `bash lineage-nethunter/scripts/flash-boot.sh --rollback`
 (stock) or reflash unpatched `boot-nethunter.img` (kernel, no root).
