@@ -66,12 +66,20 @@ Reboot when offered. Open NetHunter app, grant root prompts,
 let first setup finish.
 
 ## 3. Replace minimal chroot with full tarball
-NetHunter app → Kali Chroot Manager:
-1. Remove/delete existing minimal chroot (confirm).
-2. Install chroot → SD card / storage → Full chroot —
-   it detects `/sdcard/Download/kalifs-full.tar.xz`
-   (if not found, move it to `/sdcard/kalifs-full.tar.xz`).
-3. Wait for extract, do not lock screen / kill app.
+App route: NetHunter → Kali Chroot Manager → remove minimal →
+Install → Full (`/sdcard/Download/kalifs-full.tar.xz`).
+
+KNOWN BUG on oscaro/Android 17 (seen 2026-12-25): app says
+"Available size of partition: 6798 MB / not enough space" while
+/data has ~105 GB free. Wrong partition read — use manual route:
+```bash
+bash lineage-nethunter/scripts/install-chroot.sh
+```
+PC script: checks Magisk root + real /data free space, extracts
+`kalifs-full.tar.xz` as root to `/data/local/nhsystem/kali-arm64`
+(preserves ownership/setuid, fixes top perms/SELinux label),
+verifies os-release/bash. Refuses to overwrite an existing chroot;
+`--force` moves it aside, deletes nothing. Keep phone awake.
 4. Start chroot, then in NetHunter terminal:
 ```bash
 uname -a; id; apt update
