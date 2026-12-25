@@ -51,7 +51,7 @@ case "$CRASHES" in ''|*[!0-9]*) CRASHES=0;; esac
 echo "oscaro-phosh crashes=$CRASHES gpu-ok=$([ -f /etc/oscaro-gpu-ok ] && echo 1 || echo 0)"
 if [ "$CRASHES" -ge 2 ] || [ -f /tmp/oscaro-phosh-pixman-next ]; then
   echo "OSCARO M5.75 crash-loop pixman fallback (crashes=$CRASHES marker=$([ -f /tmp/oscaro-phosh-pixman-next ] && echo 1 || echo 0))"
-  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+  export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe OSCARO_PIXMAN=1
 fi
 PHOC_INI=/usr/share/phosh/phoc.ini
 echo "phoc ini=$PHOC_INI backlight: $(ls -l /sys/class/backlight/*/brightness 2>&1)"
@@ -63,7 +63,7 @@ else
   dbus-run-session -- /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
 fi
 RC=$?; DUR=$(( $(date +%s) - START )); echo "=== phoc exited rc=$RC dur=${DUR}s crashes=$CRASHES $(date) ==="
-if [ "$DUR" -lt 60 ]; then echo $((CRASHES+1)) > /tmp/oscaro-phosh-crashes; else echo 0 > /tmp/oscaro-phosh-crashes; fi
+if [ "$DUR" -lt 60 ]; then echo $((CRASHES+1)) > /tmp/oscaro-phosh-crashes; else echo 0 > /tmp/oscaro-phosh-crashes; rm -f /tmp/oscaro-phosh-pixman-next; fi
 sync; exit $RC
 EOP
 cat > "$R/usr/local/sbin/oscaro-phosh-session" <<'EOS'
@@ -78,8 +78,8 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
 # (org.gnome.SettingsDaemon.Power.Screen) and/or logind
 # session SetBrightness; session script never started gsd.
 # Start it (user bus), log verdict, never block phosh.
-systemctl --user start gsd-power.service gsd-media-keys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
-systemctl --user --no-pager status gsd-power.service 2>&1 | head -5
+systemctl --user start org.gnome.SettingsDaemon.Power.service org.gnome.SettingsDaemon.MediaKeys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
+systemctl --user --no-pager status org.gnome.SettingsDaemon.Power.service 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
 # M5.75 no phosh home ROOT CAUSE: phosh starts LOCKED by
 # default when not started from a display manager; the
@@ -97,7 +97,19 @@ gsettings set org.gnome.desktop.session idle-delay 0 2>&1
 gsettings set mobi.phosh.shell.lockscreen require-unlock false 2>&1
 gsettings set sm.puri.phosh.lockscreen require-unlock false 2>&1
 echo "oscaro M5.75 phosh --unlocked + require-unlock=false"
-id; /usr/libexec/phosh --version 2>&1; ls -l "$XDG_RUNTIME_DIR" 2>&1 | head -8
+# M5.76 session-exit audit: service deactivated clean in
+# ~2s, seat disconnect, restart loop, no phosh proc.
+# Preflight loud: binary path, WAYLAND socket, env.
+PHOSH_BIN=/usr/libexec/phosh; [ -x "$PHOSH_BIN" ] || PHOSH_BIN=/usr/bin/phosh
+echo "phosh_bin=$PHOSH_BIN wayland=$WAYLAND_DISPLAY dbus=$DBUS_SESSION_BUS_ADDRESS pixman=${OSCARO_PIXMAN:-0}"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
+  for s in "$XDG_RUNTIME_DIR"/wayland-*; do [ -S "$s" ] && WAYLAND_DISPLAY=$(basename "$s") && export WAYLAND_DISPLAY && break; done
+  [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
+  echo "waiting wayland socket $i ($XDG_RUNTIME_DIR)"; sleep 1
+done
+ls -l "$XDG_RUNTIME_DIR" 2>&1 | head -8
+id; "$PHOSH_BIN" --version 2>&1
 /usr/bin/squeekboard &
 echo "squeekboard pid $!"
 # M5.75 robust shell loop: phosh --unlocked foreground,
@@ -110,17 +122,21 @@ n=0; fast=0
 while :; do
   n=$((n+1)); START=$(date +%s)
   echo "=== phosh --unlocked start try=$n fast=$fast $(date) ==="; sync
-  /usr/libexec/phosh --unlocked; rc=$?
+  "$PHOSH_BIN" --unlocked; rc=$?
   DUR=$(( $(date +%s) - START ))
   echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="; sync
   if [ "$DUR" -lt 20 ]; then fast=$((fast+1)); else fast=0; fi
+  if [ "$fast" -ge 3 ] && [ "${OSCARO_PIXMAN:-0}" = 1 ]; then
+    echo "ERROR phosh fast exits in pixman too, retry forever in-session (never login loop)"
+    fast=0; sleep 10; continue
+  fi
   if [ "$fast" -ge 3 ]; then
     echo "ERROR phosh 3 fast exits, fallback terminal + pixman-next"
     touch /tmp/oscaro-phosh-pixman-next
     for t in gnome-console kgx foot weston-terminal gnome-terminal xterm; do
       if command -v "$t" >/dev/null 2>&1; then
         echo "fallback terminal: $t (log tail, 10s)"
-        timeout 10 "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 8' 2>&1 || timeout 10 "$t" 2>&1
+        timeout 25 "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 20' 2>&1 || timeout 25 "$t" 2>&1
         break
       fi
     done
@@ -569,8 +585,9 @@ EOPS
       printf 'SUBSYSTEM=="backlight", ACTION=="add|change", TAG+="uaccess", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod 666 /sys/class/backlight/%%k/brightness"\n' \
         > "$R"/etc/udev/rules.d/99-oscaro-backlight.rules
       mkdir -p "$R"/home/kali/.config/systemd/user/default.target.wants
-      ln -sf /usr/lib/systemd/user/gsd-power.service "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-power.service 2>/dev/null
-      ln -sf /usr/lib/systemd/user/gsd-media-keys.service "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-media-keys.service 2>/dev/null
+      rm -f "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-power.service "$R"/home/kali/.config/systemd/user/default.target.wants/gsd-media-keys.service
+      ln -sf /usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service "$R"/home/kali/.config/systemd/user/default.target.wants/org.gnome.SettingsDaemon.Power.service 2>/dev/null
+      ln -sf /usr/lib/systemd/user/org.gnome.SettingsDaemon.MediaKeys.service "$R"/home/kali/.config/systemd/user/default.target.wants/org.gnome.SettingsDaemon.MediaKeys.service 2>/dev/null
       echo "M5.64 scale-revert/gsd-power/uaccess written"
 cat > "$R/usr/share/plasma-mobile-device-presets/oneplus,nord-ce2-lite.conf" <<'EOPRESET'
 [Panels][Top]
@@ -676,8 +693,8 @@ loginctl list-sessions --no-legend 2>&1 | head -5
 for b in /sys/class/backlight/*; do [ -e "$b/brightness" ] && runuser -u kali -- test -w "$b/brightness" && echo "kali can write $b/brightness OK" || echo "kali CANNOT write $b/brightness"; done
 echo "== gsd-power (phosh slider) =="
 dpkg -l gnome-settings-daemon 2>/dev/null | grep '^ii' || echo "MISSING gnome-settings-daemon: oscaro-fix-bt-brightness"
-ls -l /usr/lib/systemd/user/gsd-power.service 2>&1
-runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user status gsd-power.service --no-pager 2>&1 | head -8
+ls -l /usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service 2>&1
+runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user status org.gnome.SettingsDaemon.Power.service --no-pager 2>&1 | head -8
 runuser -u kali -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus gdbus call --session --dest org.gnome.SettingsDaemon.Power --object-path /org/gnome/SettingsDaemon/Power --method org.freedesktop.DBus.Properties.Get org.gnome.SettingsDaemon.Power.Screen Brightness 2>&1
 for b in /sys/class/backlight/*; do [ -e "$b/type" ] && echo "$b type=$(cat $b/type) scale=$(cat $b/scale 2>/dev/null)"; done
 for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do loginctl show-session "$sid" -p Id -p Name -p Active -p Seat -p Type -p Class 2>&1; done

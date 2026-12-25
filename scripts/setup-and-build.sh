@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.75"
+VER="${KVER}-oscaro-m5.76"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -754,7 +754,7 @@ echo "M5.63 phosh slider/polkit-setuid/battery OK"
 for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "rm -f" "$f" && grep -q "oscaro-phoc.ini" "$f" || { echo "ERROR M5.64 phoc ini removal missing in $f" >&2; exit 1; }
   if grep -q "scale = 2" "$f"; then echo "ERROR M5.64 scale=2 still in $f" >&2; exit 1; fi
-  grep -q "gsd-power.service" "$f" || { echo "ERROR M5.64 gsd-power missing in $f" >&2; exit 1; }
+  grep -q "org.gnome.SettingsDaemon.Power.service" "$f" || { echo "ERROR M5.64 gsd-power missing in $f" >&2; exit 1; }
   grep -q "gnome-settings-daemon" "$f" || { echo "ERROR M5.64 gsd essential missing in $f" >&2; exit 1; }
   grep -q 'TAG+="uaccess"' "$f" || { echo "ERROR M5.64 backlight uaccess missing in $f" >&2; exit 1; }
   grep -q "chmod 666" "$f" || { echo "ERROR M5.64 backlight 666 missing in $f" >&2; exit 1; }
@@ -869,6 +869,19 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   if grep -q "^  /usr/libexec/phosh; rc=" "$f"; then echo "ERROR M5.75 bare phosh (locked) remains in $f" >&2; exit 1; fi
 done
 echo "M5.75 phosh --unlocked home + BT public-addr timing OK"
+# M5.76 BT UP RUNNING proven. Phosh session clean-exit ~2s
+# restart loop; gsd unit names wrong (Debian namespaced);
+# hwclock 1971 until systohc (offset needs a write).
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "org.gnome.SettingsDaemon.Power.service" "$f" || { echo "ERROR M5.76 gsd Power unit missing in $f" >&2; exit 1; }
+  grep -q "org.gnome.SettingsDaemon.MediaKeys.service" "$f" || { echo "ERROR M5.76 gsd MediaKeys unit missing in $f" >&2; exit 1; }
+  grep -q "waiting wayland socket" "$f" || { echo "ERROR M5.76 wayland wait missing in $f" >&2; exit 1; }
+  grep -q "retry forever in-session" "$f" || { echo "ERROR M5.76 session retry-forever missing in $f" >&2; exit 1; }
+  grep -q "OSCARO_PIXMAN=1" "$f" || { echo "ERROR M5.76 pixman env missing in $f" >&2; exit 1; }
+  if grep -q "start gsd-power" "$f"; then echo "ERROR M5.76 wrong gsd unit remains in $f" >&2; exit 1; fi
+done
+grep -q "M5.76 RTC systohc" "$REPO/initramfs/init" || { echo "ERROR M5.76 RTC systohc missing in init" >&2; exit 1; }
+echo "M5.76 gsd unit names + session retry-forever + RTC systohc OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1160,7 +1173,7 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 # M5.68: intermediates stay in src/ + kernel tree, never out/.
 # Prune again, then copy only latest README + needed scripts.
 prune_out
-cp "$REPO/docs/README-TEST-M5.75.md" "$REPO/scripts/flash.sh" \
+cp "$REPO/docs/README-TEST-M5.76.md" "$REPO/scripts/flash.sh" \
    "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
 chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
@@ -1184,5 +1197,5 @@ dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.75.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.75 + flash/pc-usb scripts only"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.76.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.76 + flash/pc-usb scripts only"
