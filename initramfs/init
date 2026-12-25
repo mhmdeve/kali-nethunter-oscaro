@@ -1457,7 +1457,7 @@ EOGS
 [ -f /var/log/oscaro-phosh.log ] && [ "$(stat -c%s /var/log/oscaro-phosh.log 2>/dev/null || echo 0)" -gt 2097152 ] && mv -f /var/log/oscaro-phosh.log /var/log/oscaro-phosh.log.1 2>/dev/null
 exec >>/var/log/oscaro-phosh.log 2>&1
 echo "=== phosh start $(date) uid=$(id -u) ==="; ls -l /dev/dri/ 2>&1
-ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1; sync
+ls -l /usr/bin/phoc /usr/libexec/phosh /usr/bin/gnome-session 2>&1
 export HOME=/home/kali XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LIBSEAT_BACKEND=seatd WLR_BACKENDS=drm,libinput WLR_DRM_DEVICES=/dev/dri/card1 WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_NO_HARDWARE_CURSORS=1 WLR_DRM_NO_MODIFIERS=1
@@ -1493,15 +1493,31 @@ fi
 PHOC_INI=/usr/share/phosh/phoc.ini
 echo "phoc ini=$PHOC_INI backlight: $(ls -l /sys/class/backlight/*/brightness 2>&1)"
 START=$(date +%s)
+df -h / 2>&1 | tail -1
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-  /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+  /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session &
 else
-  dbus-run-session -- /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session
+  dbus-run-session -- /usr/bin/phoc -S -C "$PHOC_INI" -E /usr/local/sbin/oscaro-phosh-session &
 fi
-RC=$?; DUR=$(( $(date +%s) - START )); echo "=== phoc exited rc=$RC dur=${DUR}s crashes=$CRASHES $(date) ==="
+PHOC_PID=$!
+echo "phoc pid=$PHOC_PID started $(date)"
+# M5.77 in-debug watchdog: phoc alive but no phosh proc
+# after 45s = session stuck pre-phosh; kill phoc, exit so
+# systemd restarts clean instead of hung launcher (8min).
+while kill -0 "$PHOC_PID" 2>/dev/null; do
+  sleep 5
+  ELAPSED=$(( $(date +%s) - START ))
+  if [ "$ELAPSED" -gt 45 ] && ! pgrep -x phosh >/dev/null 2>&1 && ! pgrep -x kwin_wayland >/dev/null 2>&1; then
+    echo "ERROR watchdog: phoc up ${ELAPSED}s, no phosh proc, killing phoc for clean restart"
+    kill "$PHOC_PID" 2>/dev/null; sleep 2; kill -9 "$PHOC_PID" 2>/dev/null
+    break
+  fi
+done
+wait "$PHOC_PID"; RC=$?
+DUR=$(( $(date +%s) - START )); echo "=== phoc exited rc=$RC dur=${DUR}s crashes=$CRASHES $(date) ==="
 if [ "$DUR" -lt 60 ]; then echo $((CRASHES+1)) > /tmp/oscaro-phosh-crashes; else echo 0 > /tmp/oscaro-phosh-crashes; rm -f /tmp/oscaro-phosh-pixman-next; fi
-sync; exit $RC
+exit $RC
 EOP
       chmod 755 /mnt/root/usr/local/sbin/oscaro-phosh-debug
       # M5.14: session script MUST be written here by init (root). M5.12 wrote
@@ -1510,63 +1526,70 @@ EOP
       mkdir -p /mnt/root/usr/local/sbin
       cat > /mnt/root/usr/local/sbin/oscaro-phosh-session <<'EOS'
 #!/bin/sh
+# M5.77 session-exit audit (Hamza log): previous boot phosh
+# ready, current boot session died ~2s after start, last log
+# lines were gsettings/dconf warnings, phosh_bin/phosh-start
+# lines never printed; restarted launcher then hung 8min
+# single-task, no phoc/phosh. No set -e here, but every
+# pre-phosh call (dbus-update, systemctl --user, gsettings,
+# loginctl) could block/die on user-bus/dconf races before
+# phosh ever started. Fix: phosh FIRST, everything else
+# background + timeout-guarded, HUP ignored, step logging.
+set +e
+trap '' HUP
 exec >>/var/log/oscaro-phosh.log 2>&1
 export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 echo "=== session start $(date) WAYLAND=$WAYLAND_DISPLAY DBUS=$DBUS_SESSION_BUS_ADDRESS ==="
-dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1
-systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
-# M5.64 slider still dead in Phosh (Plasma/powerdevil works =
-# sysfs+DCS proven). Phosh slider chain needs gsd-power
-# (org.gnome.SettingsDaemon.Power.Screen) and/or logind
-# session SetBrightness; session script never started gsd.
-# Start it (user bus), log verdict, never block phosh.
-systemctl --user start org.gnome.SettingsDaemon.Power.service org.gnome.SettingsDaemon.MediaKeys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
-systemctl --user --no-pager status org.gnome.SettingsDaemon.Power.service 2>&1 | head -5
-loginctl list-sessions --no-legend 2>&1 | head -5
-# M5.75 no phosh home ROOT CAUSE: phosh starts LOCKED by
-# default when not started from a display manager; the
-# lockscreen unlocks via PAM (kali password unknown/locked
-# in this rootfs) so swipe/PIN could never reach home.
-# M5.74 gsettings screensaver keys do NOT control phosh
-# initial lock, loginctl unlock-sessions does not bypass
-# phosh PAM lockscreen. Documented fix (phosh(1)):
-#   -U, --unlocked  Don't start with screen locked
-# plus require-unlock=false (both schema eras) so a later
-# lock is swipe-only, no PIN. Single-user Kali device.
-gsettings set org.gnome.desktop.screensaver lock-enabled false 2>&1
-gsettings set org.gnome.desktop.screensaver idle-activation-enabled false 2>&1
-gsettings set org.gnome.desktop.session idle-delay 0 2>&1
-gsettings set mobi.phosh.shell.lockscreen require-unlock false 2>&1
-gsettings set sm.puri.phosh.lockscreen require-unlock false 2>&1
-echo "oscaro M5.75 phosh --unlocked + require-unlock=false"
-# M5.76 session-exit audit: service deactivated clean in
-# ~2s, seat disconnect, restart loop, no phosh proc.
-# Preflight loud: binary path, WAYLAND socket, env.
 PHOSH_BIN=/usr/libexec/phosh; [ -x "$PHOSH_BIN" ] || PHOSH_BIN=/usr/bin/phosh
-echo "phosh_bin=$PHOSH_BIN wayland=$WAYLAND_DISPLAY dbus=$DBUS_SESSION_BUS_ADDRESS pixman=${OSCARO_PIXMAN:-0}"
-for i in 1 2 3 4 5 6 7 8 9 10; do
+echo "phosh_bin=$PHOSH_BIN pixman=${OSCARO_PIXMAN:-0}"; id
+for i in 1 2 3 4 5; do
   [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
   for s in "$XDG_RUNTIME_DIR"/wayland-*; do [ -S "$s" ] && WAYLAND_DISPLAY=$(basename "$s") && export WAYLAND_DISPLAY && break; done
   [ -n "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break
   echo "waiting wayland socket $i ($XDG_RUNTIME_DIR)"; sleep 1
 done
-ls -l "$XDG_RUNTIME_DIR" 2>&1 | head -8
-id; "$PHOSH_BIN" --version 2>&1
-/usr/bin/squeekboard &
-echo "squeekboard pid $!"
-# M5.75 robust shell loop: phosh --unlocked foreground,
-# restart in-session with backoff, never exit to login on
-# first crashes. 3 fast exits (<20s) = visible fallback
-# terminal (if installed) showing the log for 10s, then
-# pixman-next marker + exit so service restarts phoc in
-# pixman (GPU crash class), phosh --unlocked again.
+echo "wayland=$WAYLAND_DISPLAY socket=$([ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && echo ok || echo MISSING)"
+# Background helpers: never block/kill phosh. Each call
+# timeout-guarded; gsettings only for schemas that exist
+# (mobi.phosh vs sm.puri.phosh era, missing schema = error
+# spam in M5.76 log). require-unlock=false + screensaver
+# off + loginctl unlock-sessions kept as belt-and-braces;
+# phosh --unlocked below is the real no-lock guarantee.
+(
+  sleep 3
+  echo "bg helpers start $(date)"
+  timeout 5 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY 2>&1; echo "dbus-update rc=$?"
+  timeout 5 systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1; echo "import-env rc=$?"
+  timeout 8 systemctl --user start org.gnome.SettingsDaemon.Power.service org.gnome.SettingsDaemon.MediaKeys.service 2>&1; echo "gsd start rc=$? (dependency-only refusal ok if already active)"
+  SCHEMAS=$(timeout 5 gsettings list-schemas 2>/dev/null)
+  for kv in "org.gnome.desktop.screensaver lock-enabled false" \
+            "org.gnome.desktop.screensaver idle-activation-enabled false" \
+            "org.gnome.desktop.session idle-delay 0" \
+            "mobi.phosh.shell.lockscreen require-unlock false" \
+            "sm.puri.phosh.lockscreen require-unlock false"; do
+    set -- $kv
+    if echo "$SCHEMAS" | grep -qx "$1"; then
+      timeout 5 gsettings set "$1" "$2" "$3" 2>&1; echo "gsettings $1 $2 rc=$?"
+    else
+      echo "gsettings schema absent, skip: $1"
+    fi
+  done
+  timeout 5 loginctl unlock-sessions 2>&1; echo "unlock-sessions rc=$?"
+  /usr/bin/squeekboard & echo "squeekboard pid $!"
+  echo "bg helpers done $(date)"
+) &
+echo "bg helpers pid $!"
+# Robust shell loop: phosh --unlocked foreground, restart
+# in-session. 3 fast exits (<20s) = fallback terminal +
+# pixman-next exit; in pixman retry forever in-session,
+# never login loop.
 n=0; fast=0
 while :; do
   n=$((n+1)); START=$(date +%s)
-  echo "=== phosh --unlocked start try=$n fast=$fast $(date) ==="; sync
+  echo "=== phosh --unlocked start try=$n fast=$fast $(date) ==="
   "$PHOSH_BIN" --unlocked; rc=$?
   DUR=$(( $(date +%s) - START ))
-  echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="; sync
+  echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="
   if [ "$DUR" -lt 20 ]; then fast=$((fast+1)); else fast=0; fi
   if [ "$fast" -ge 3 ] && [ "${OSCARO_PIXMAN:-0}" = 1 ]; then
     echo "ERROR phosh fast exits in pixman too, retry forever in-session (never login loop)"
@@ -1928,18 +1951,57 @@ EOCB
       echo "OSCARO M5.71 default.target=graphical seatd enabled gdm masked sel=$(cat /mnt/root/etc/oscaro-session 2>/dev/null)" | tee /dev/kmsg
       cat > /mnt/root/usr/local/sbin/oscaro-gui-log <<'EOGL'
 #!/bin/sh
-echo "== session =="; cat /etc/oscaro-session; ls -l /etc/systemd/system/default.target
-systemctl status phosh.service seatd.service --no-pager 2>&1 | head -40
-echo "== procs =="; pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || true
-echo "== dri/backlight/date =="; ls -l /dev/dri/ /etc/oscaro-gpu-ok 2>&1; cat /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness 2>&1; date -u; hwclock -r 2>&1
-echo "== phosh log =="; tail -n 60 /var/log/oscaro-phosh.log
-echo "== plasma log =="; tail -n 30 /var/log/oscaro-plasma.log
-echo "== crashes/coredump/sessions =="; cat /tmp/oscaro-phosh-crashes 2>/dev/null; coredumpctl list --no-pager 2>&1 | tail -10; loginctl list-sessions 2>&1; ls -l /run/seatd.sock 2>&1
-echo "== phosh errors =="; grep -iE "critical|assert|segfault|exited rc|ERROR|crash-loop" /var/log/oscaro-phosh.log 2>/dev/null | tail -30
-echo "== gpu dmesg =="; dmesg 2>/dev/null | grep -iE "adreno|gpu.*fault|hangcheck|ringbuffer" | tail -20
-echo "== journal =="; journalctl -b -u phosh -u seatd --no-pager 2>&1 | tail -n 60
+# M5.77 short gui log: verdict lines only, no flood.
+echo "== gui $(date -u) sel=$(cat /etc/oscaro-session 2>/dev/null) =="
+systemctl is-active phosh.service seatd.service oscaro-gui-watchdog.service 2>&1
+pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || echo "no gui procs"
+df -h / 2>&1 | tail -1; date -u; hwclock -r 2>&1
+echo "== phosh log tail =="; tail -n 25 /var/log/oscaro-phosh.log 2>&1
+echo "== watchdog =="; tail -n 10 /var/log/oscaro-gui-watchdog.log 2>&1
+echo "== journal =="; journalctl -b -u phosh -u oscaro-gui-watchdog --no-pager 2>&1 | tail -n 15
 EOGL
       chmod 755 /mnt/root/usr/local/sbin/oscaro-gui-log
+cat > /mnt/root/usr/local/sbin/oscaro-gui-watchdog <<'EOWD'
+#!/bin/sh
+# M5.77 external GUI watchdog: restarted launcher hung
+# 8min single-task, no phoc/phosh, systemd Restart never
+# fired because main process alive. If sel=phosh, service
+# active, but no phoc proc for 3 checks (45s), restart it.
+exec >>/var/log/oscaro-gui-watchdog.log 2>&1
+echo "watchdog start $(date)"
+miss=0
+while :; do
+  sleep 15
+  SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
+  [ "$SEL" = phosh ] || { miss=0; continue; }
+  if pgrep -x phoc >/dev/null 2>&1; then miss=0; continue; fi
+  if systemctl is-active --quiet phosh.service; then
+    miss=$((miss+1)); echo "watchdog: phosh.service active, no phoc, miss=$miss $(date)"
+    if [ "$miss" -ge 3 ]; then
+      echo "ERROR watchdog: no phoc 45s, restarting phosh.service $(date)"
+      echo "oscaro M5.77 gui-watchdog restart phosh (no phoc)" > /dev/kmsg 2>/dev/null
+      systemctl restart phosh.service; miss=0; sleep 30
+    fi
+  else
+    miss=0
+  fi
+done
+EOWD
+mkdir -p /mnt/root/etc/systemd/system/multi-user.target.wants
+cat > /mnt/root/etc/systemd/system/oscaro-gui-watchdog.service <<'EOWU'
+[Unit]
+Description=oscaro GUI watchdog (restart hung phosh launcher)
+After=phosh.service
+[Service]
+ExecStart=/usr/local/sbin/oscaro-gui-watchdog
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOWU
+chmod 755 /mnt/root/usr/local/sbin/oscaro-gui-watchdog
+ln -sf /etc/systemd/system/oscaro-gui-watchdog.service /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-gui-watchdog.service
+touch /mnt/root/var/log/oscaro-gui-watchdog.log; chmod 666 /mnt/root/var/log/oscaro-gui-watchdog.log
       echo "override-verify:"; cat /mnt/root/etc/systemd/system/phosh.service.d/oscaro.conf; ls -l /mnt/root/usr/local/sbin/oscaro-phosh-debug /mnt/root/usr/local/sbin/oscaro-phosh-session
       echo "M5.14 init override applied" >> /mnt/root/var/log/oscaro-phosh.log; chmod 666 /mnt/root/var/log/oscaro-phosh.log
       echo "OSCARO M5.14 phosh debug patched, log=/var/log/oscaro-phosh.log"

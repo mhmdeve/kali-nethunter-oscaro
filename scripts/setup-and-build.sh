@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.76"
+VER="${KVER}-oscaro-m5.77"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -882,6 +882,19 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
 done
 grep -q "M5.76 RTC systohc" "$REPO/initramfs/init" || { echo "ERROR M5.76 RTC systohc missing in init" >&2; exit 1; }
 echo "M5.76 gsd unit names + session retry-forever + RTC systohc OK"
+# M5.77 session died in pre-phosh gsettings/gsd path,
+# restarted launcher hung 8min no phoc. Phosh first,
+# bg timeout helpers, in-debug + external watchdog,
+# short gui-log.
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "bg helpers start" "$f" || { echo "ERROR M5.77 bg helpers missing in $f" >&2; exit 1; }
+  grep -q "schema absent, skip" "$f" || { echo "ERROR M5.77 schema guard missing in $f" >&2; exit 1; }
+  grep -q "trap '' HUP" "$f" || { echo "ERROR M5.77 HUP trap missing in $f" >&2; exit 1; }
+  grep -q "no phosh proc, killing phoc" "$f" || { echo "ERROR M5.77 in-debug watchdog missing in $f" >&2; exit 1; }
+  grep -q "oscaro-gui-watchdog.service" "$f" || { echo "ERROR M5.77 gui watchdog service missing in $f" >&2; exit 1; }
+  grep -q "short gui log" "$f" || { echo "ERROR M5.77 short gui-log missing in $f" >&2; exit 1; }
+done
+echo "M5.77 phosh-first session + bg helpers + gui watchdog + short gui-log OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
