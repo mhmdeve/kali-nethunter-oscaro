@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 KVER="7.2"
-VER="${KVER}-oscaro-m5.77"
+VER="${KVER}-oscaro-m5.78"
 SRC="$REPO/src"
 K="$SRC/linux-$KVER"
 OUT="$REPO/out"
@@ -895,6 +895,13 @@ for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
   grep -q "short gui log" "$f" || { echo "ERROR M5.77 short gui-log missing in $f" >&2; exit 1; }
 done
 echo "M5.77 phosh-first session + bg helpers + gui watchdog + short gui-log OK"
+# M5.78 build fail: M5.77 short gui-log dropped the
+# coredumpctl line the M5.73 assert checks. Restored
+# guarded (absent binary = silent, present = tail 5).
+for f in "$REPO/initramfs/init" "$REPO/scripts/apply-rootfs-overlay.sh"; do
+  grep -q "command -v coredumpctl" "$f" || { echo "ERROR M5.78 gui-log coredump guard missing in $f" >&2; exit 1; }
+done
+echo "M5.78 gui-log coredump restored + stale-assert audit OK"
 QMK="$K/arch/arm64/boot/dts/qcom/Makefile"
 grep -q "sm6375-oneplus-nord-ce2-lite.dtb" "$QMK" || \
   printf 'dtb-$(CONFIG_ARCH_QCOM) += sm6375-oneplus-nord-ce2-lite.dtb\n' >> "$QMK"
@@ -1186,7 +1193,7 @@ printf 'oscaro m1 vendor ramdisk placeholder\n' > "$VROOT/README"
 # M5.68: intermediates stay in src/ + kernel tree, never out/.
 # Prune again, then copy only latest README + needed scripts.
 prune_out
-cp "$REPO/docs/README-TEST-M5.76.md" "$REPO/scripts/flash.sh" \
+cp "$REPO/docs/README-TEST-M5.78.md" "$REPO/scripts/flash.sh" \
    "$REPO/scripts/pc-usb-internet.sh" "$OUT/"
 chmod +x "$OUT/flash.sh" "$OUT/pc-usb-internet.sh" 2>/dev/null || true
 
@@ -1210,5 +1217,5 @@ dtc -I dtb -O dts -o /dev/null "$K/arch/arm64/boot/dts/qcom/sm6375-oneplus-nord-
   && echo "dtc round-trip OK"
 
 python3 -c "import struct,sys; b=bytearray(4096); b[0:4]=b'AVB0'; struct.pack_into('>I',b,4,1); struct.pack_into('>I',b,0x78,3); b[0x80:0x80+13]=b'avbtool 1.3.0'; open(sys.argv[1],'wb').write(b)" "$OUT/vbmeta-disabled.img"
-(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.76.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
-log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.76 + flash/pc-usb scripts only"
+(cd "$OUT" && sha256sum boot.img vendor_boot.img vbmeta-disabled.img README-TEST-M5.78.md flash.sh pc-usb-internet.sh > sha256sums.txt && ls -lh && cat sha256sums.txt)
+log "Done. out/ = boot/vendor_boot/vbmeta + README-TEST-M5.78 + flash/pc-usb scripts only"

@@ -1021,6 +1021,7 @@ df -h / 2>&1 | tail -1; date -u; hwclock -r 2>&1
 echo "== phosh log tail =="; tail -n 25 /var/log/oscaro-phosh.log 2>&1
 echo "== watchdog =="; tail -n 10 /var/log/oscaro-gui-watchdog.log 2>&1
 echo "== journal =="; journalctl -b -u phosh -u oscaro-gui-watchdog --no-pager 2>&1 | tail -n 15
+command -v coredumpctl >/dev/null 2>&1 && coredumpctl list --no-pager 2>&1 | tail -n 5
 EOGL
 chmod 755 "$R/usr/local/sbin/oscaro-gui-log"
 cat > "$R/usr/local/sbin/oscaro-gui-watchdog" <<'EOWD'
