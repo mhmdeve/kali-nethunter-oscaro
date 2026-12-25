@@ -770,31 +770,54 @@ EOW
 # kernel clears UNCONFIGURED + queues power_on.
 cat > "/mnt/root/usr/local/sbin/oscaro-bt-up" <<'EOBTUP'
 #!/bin/sh
-# oscaro-bt-up: configure BD addr + power hci0 (root, idempotent)
+# oscaro-bt-up M5.75: configure BD addr + power hci0
+# (root, idempotent, logged). Timing audit vs M5.74:
+# public-addr during HCI_AUTO_OFF grace (~2s after QCA
+# setup, HCI_UP but mgmt counts off) can remove the mgmt
+# index and never re-add it; bluetoothd AutoEnable racing
+# the unconfigured controller can also claim/reject.
+# Fix: wait out grace, stop bluetoothd, apply addr to
+# unclaimed controller, power on, verify UP, rfkill
+# power-cycle + retry x3, then start bluetoothd.
 set +e
+exec >>/var/log/oscaro-bt.log 2>&1
+echo "=== oscaro-bt-up $(date -u) ==="
 rfkill unblock bluetooth 2>/dev/null
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
+for i in $(seq 1 30); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
+ls -l /sys/class/bluetooth/ 2>&1
+sleep 3
 mkdir -p /var/lib/oscaro
 ADDR=$(cat /var/lib/oscaro/bt-public-addr 2>/dev/null)
+case "$ADDR" in 02:*|'') ADDR="";; esac
 if [ -z "$ADDR" ]; then
-  H=$(cat /etc/machine-id 2>/dev/null | tr -cd '0-9a-f' | cut -c1-10)
-  [ ${#H} -lt 10 ] && H=$(od -An -tx1 -N5 /dev/urandom | tr -d ' \n')
-  ADDR=$(printf '02:%s:%s:%s:%s:%s' "$(echo $H|cut -c1-2)" "$(echo $H|cut -c3-4)" "$(echo $H|cut -c5-6)" "$(echo $H|cut -c7-8)" "$(echo $H|cut -c9-10)")
+  H=$(cat /etc/machine-id 2>/dev/null | tr -cd '0-9a-f' | cut -c1-12)
+  [ ${#H} -lt 12 ] && H=$(od -An -tx1 -N6 /dev/urandom | tr -d ' \n')
+  B1=$((0x$(echo $H|cut -c1-2) & 252)); [ "$B1" = 0 ] && B1=16
+  ADDR=$(printf '%02x:%s:%s:%s:%s:%s' "$B1" "$(echo $H|cut -c3-4)" "$(echo $H|cut -c5-6)" "$(echo $H|cut -c7-8)" "$(echo $H|cut -c9-10)" "$(echo $H|cut -c11-12)")
   echo "$ADDR" > /var/lib/oscaro/bt-public-addr; sync
 fi
-echo "oscaro-bt-up addr=$ADDR"
-if command -v btmgmt >/dev/null 2>&1; then
-  btmgmt --index 0 public-addr "$ADDR" 2>&1
-  sleep 1
-  btmgmt --index 0 power on 2>&1
-else
-  echo "ERROR btmgmt missing (bluez): oscaro-fix-bt-brightness"
-fi
-for i in 1 2 3 4 5; do hciconfig hci0 up 2>&1 && break; sleep 1; done
+echo "oscaro-bt-up addr=$ADDR btmgmt=$(command -v btmgmt || echo MISSING)"
+command -v btmgmt >/dev/null 2>&1 || { echo "ERROR btmgmt missing (bluez): oscaro-fix-bt-brightness"; exit 0; }
+systemctl stop bluetooth.service 2>&1
+UP=0
+for try in 1 2 3; do
+  echo "-- bt try $try $(date -u)"
+  rfkill unblock bluetooth 2>/dev/null; sleep 1
+  btmgmt --index 0 public-addr "$ADDR" 2>&1; sleep 2
+  btmgmt --index 0 power on 2>&1; sleep 2
+  hciconfig hci0 up 2>&1; sleep 1
+  hciconfig hci0 2>&1
+  if hciconfig hci0 2>/dev/null | grep -q "UP"; then UP=1; break; fi
+  echo "hci0 not UP, rfkill power-cycle"
+  rfkill block bluetooth 2>/dev/null; sleep 2
+  rfkill unblock bluetooth 2>/dev/null; sleep 4
+done
+systemctl start bluetooth.service 2>&1; sleep 2
 bluetoothctl power on 2>&1
+echo "oscaro-bt-up verdict UP=$UP"
 hciconfig -a 2>&1
 bluetoothctl show 2>&1 | head -8
-exit 0
+sync; exit 0
 EOBTUP
 chmod 755 "/mnt/root/usr/local/sbin/oscaro-bt-up"
 cat > "/mnt/root/etc/systemd/system/oscaro-bt-up.service" <<'EOBTU'
@@ -806,6 +829,7 @@ Wants=bluetooth.service
 Type=oneshot
 ExecStart=/usr/local/sbin/oscaro-bt-up
 RemainAfterExit=yes
+TimeoutStartSec=120
 [Install]
 WantedBy=multi-user.target
 EOBTU
@@ -1054,7 +1078,7 @@ systemctl start bluetooth.service 2>/dev/null
 # M5.70: hci0 QCA setup completed but DOWN RAW, no default
 # controller (Hamza): bluetoothd never powered it. Force up.
 # M5.74 UNCONFIGURED BD addr fix (see oscaro-bt-up)
-/usr/local/sbin/oscaro-bt-up 2>&1
+/usr/local/sbin/oscaro-bt-up 2>&1; tail -n 30 /var/log/oscaro-bt.log 2>&1
 hciconfig -a 2>&1
 bluetoothctl show 2>&1
 [ "$1" = "--scan" ] && timeout 15 bluetoothctl scan on 2>&1
@@ -1449,8 +1473,8 @@ ls -l /run/seatd.sock 2>&1 || echo "ERROR seatd.sock missing"
 CRASHES=$(cat /tmp/oscaro-phosh-crashes 2>/dev/null || echo 0)
 case "$CRASHES" in ''|*[!0-9]*) CRASHES=0;; esac
 echo "oscaro-phosh crashes=$CRASHES gpu-ok=$([ -f /etc/oscaro-gpu-ok ] && echo 1 || echo 0)"
-if [ "$CRASHES" -ge 2 ]; then
-  echo "OSCARO M5.73 crash-loop pixman fallback"
+if [ "$CRASHES" -ge 2 ] || [ -f /tmp/oscaro-phosh-pixman-next ]; then
+  echo "OSCARO M5.75 crash-loop pixman fallback (crashes=$CRASHES marker=$([ -f /tmp/oscaro-phosh-pixman-next ] && echo 1 || echo 0))"
   export WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
 fi
 PHOC_INI=/usr/share/phosh/phoc.ini
@@ -1486,28 +1510,53 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
 systemctl --user start gsd-power.service gsd-media-keys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
 systemctl --user --no-pager status gsd-power.service 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
-# M5.74 no phosh home: lockscreen seen, unlock -> login.
-# Disable lock/blank + auto-unlock session (single-user
-# Kali, PIN/PAM unlock path was bouncing to login).
+# M5.75 no phosh home ROOT CAUSE: phosh starts LOCKED by
+# default when not started from a display manager; the
+# lockscreen unlocks via PAM (kali password unknown/locked
+# in this rootfs) so swipe/PIN could never reach home.
+# M5.74 gsettings screensaver keys do NOT control phosh
+# initial lock, loginctl unlock-sessions does not bypass
+# phosh PAM lockscreen. Documented fix (phosh(1)):
+#   -U, --unlocked  Don't start with screen locked
+# plus require-unlock=false (both schema eras) so a later
+# lock is swipe-only, no PIN. Single-user Kali device.
 gsettings set org.gnome.desktop.screensaver lock-enabled false 2>&1
 gsettings set org.gnome.desktop.screensaver idle-activation-enabled false 2>&1
 gsettings set org.gnome.desktop.session idle-delay 0 2>&1
-( for i in 1 2 3 4 5 6; do sleep 3; loginctl unlock-sessions 2>&1; done ) &
-echo "oscaro M5.74 phosh lock disabled + auto-unlock"
+gsettings set mobi.phosh.shell.lockscreen require-unlock false 2>&1
+gsettings set sm.puri.phosh.lockscreen require-unlock false 2>&1
+echo "oscaro M5.75 phosh --unlocked + require-unlock=false"
+id; /usr/libexec/phosh --version 2>&1; ls -l "$XDG_RUNTIME_DIR" 2>&1 | head -8
 /usr/bin/squeekboard &
 echo "squeekboard pid $!"
-# M5.73 phosh crash (unlock/clock-jump) used to exit session ->
-# phoc -E child dead -> phoc exits -> login/console screen.
-# Restart phosh inside same compositor; lockscreen returns,
-# never console. 5 fast tries then let service restart phoc.
-n=0
-while [ "$n" -lt 5 ]; do
-  /usr/libexec/phosh; rc=$?; n=$((n+1))
-  echo "=== phosh exited rc=$rc try=$n $(date), restart in-session ==="; sync
-  [ "$n" -lt 5 ] && sleep 2
+# M5.75 robust shell loop: phosh --unlocked foreground,
+# restart in-session with backoff, never exit to login on
+# first crashes. 3 fast exits (<20s) = visible fallback
+# terminal (if installed) showing the log for 10s, then
+# pixman-next marker + exit so service restarts phoc in
+# pixman (GPU crash class), phosh --unlocked again.
+n=0; fast=0
+while :; do
+  n=$((n+1)); START=$(date +%s)
+  echo "=== phosh --unlocked start try=$n fast=$fast $(date) ==="; sync
+  /usr/libexec/phosh --unlocked; rc=$?
+  DUR=$(( $(date +%s) - START ))
+  echo "=== phosh exited rc=$rc dur=${DUR}s try=$n $(date), restart in-session ==="; sync
+  if [ "$DUR" -lt 20 ]; then fast=$((fast+1)); else fast=0; fi
+  if [ "$fast" -ge 3 ]; then
+    echo "ERROR phosh 3 fast exits, fallback terminal + pixman-next"
+    touch /tmp/oscaro-phosh-pixman-next
+    for t in gnome-console kgx foot weston-terminal gnome-terminal xterm; do
+      if command -v "$t" >/dev/null 2>&1; then
+        echo "fallback terminal: $t (log tail, 10s)"
+        timeout 10 "$t" -- sh -c 'tail -n 40 /var/log/oscaro-phosh.log; sleep 8' 2>&1 || timeout 10 "$t" 2>&1
+        break
+      fi
+    done
+    exit ${rc:-1}
+  fi
+  sleep 2
 done
-echo "ERROR phosh exited 5x, exiting session for phoc restart"
-exit ${rc:-1}
 EOS
       chmod 755 /mnt/root/usr/local/sbin/oscaro-phosh-session
       echo "session-verify:"; ls -l /mnt/root/usr/local/sbin/oscaro-phosh-debug /mnt/root/usr/local/sbin/oscaro-phosh-session
@@ -1838,6 +1887,10 @@ EOCB
       mkdir -p /mnt/root/etc/systemd/system/graphical.target.wants /mnt/root/etc/systemd/system/multi-user.target.wants
       ln -sf /usr/lib/systemd/system/phosh.service /mnt/root/etc/systemd/system/graphical.target.wants/phosh.service
       ln -sf /usr/lib/systemd/system/seatd.service /mnt/root/etc/systemd/system/multi-user.target.wants/seatd.service 2>/dev/null || true
+      # M5.75 linger kali: user manager + /run/user/1000/bus
+      # at boot (gsd-power, gsettings/dconf, squeekboard);
+      # without it phosh fell back to private bus / no user svc.
+      mkdir -p /mnt/root/var/lib/systemd/linger; touch /mnt/root/var/lib/systemd/linger/kali
       ln -sf graphical.target /mnt/root/etc/systemd/system/default.target
       rm -f /mnt/root/etc/systemd/system/display-manager.service
       ln -sf /dev/null /mnt/root/etc/systemd/system/gdm3.service
