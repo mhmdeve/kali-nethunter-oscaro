@@ -50,7 +50,10 @@ unset CC LD AR NM OBJCOPY OBJDUMP STRIP
 MAKE_LLVM=(LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
            OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
            CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}")
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+if [ "${OSCARO_STOCK:-0}" = 1 ]; then echo "OSCARO_STOCK=1: skipping NetHunter config/patches";
+else bash "$HERE/scripts/apply-config.sh" "$KERNEL"; bash "$HERE/scripts/check-config.sh"; fi
 make O=out "${MAKE_LLVM[@]}" vendor/holi-qgki_defconfig
 make O=out "${MAKE_LLVM[@]}" -j"$(nproc)" Image.gz dtbs
 ls -lh out/arch/arm64/boot/Image.gz
-echo "OK kernel built. Next: repack into exact-build boot.img (L1), do not flash vendor_boot."
+echo "OK NetHunter kernel built (L2). Next: repack-boot.sh + flash-boot.sh, do not flash vendor_boot."

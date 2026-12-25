@@ -12,6 +12,8 @@ grep -v '^#' "$HERE/config/nethunter.fragment" | grep -E '^CONFIG_' | while IFS=
 done
 for p in "$HERE"/patches/*.patch; do
   [ -e "$p" ] || continue
-  git -C "$KERNEL" apply --check "$p" && git -C "$KERNEL" apply "$p" && echo "applied $p"
+  if git -C "$KERNEL" apply --reverse --check "$p" 2>/dev/null; then echo "already applied $p";
+  elif git -C "$KERNEL" apply --check "$p"; then git -C "$KERNEL" apply "$p" && echo "applied $p";
+  else echo "ERROR patch does not apply: $p"; exit 1; fi
 done
 echo "OK NetHunter config merged into $DEF"

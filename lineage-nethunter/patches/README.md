@@ -1,15 +1,15 @@
-# Kernel patches needed (L3)
+# Kernel patches (L2/L3)
 
 Apply on LineageOS/android_kernel_oneplus_sm6375 `lineage-24.0` (5.4).
+`scripts/apply-config.sh` applies these idempotently; build-kernel.sh
+runs it by default (OSCARO_STOCK=1 skips).
 
-1. **mac80211 Wi-Fi injection** — Kali patch set for 5.4:
-   `net/mac80211/tx.c` (inject radiotap handling, no ACK wait),
-   `drivers/net/wireless/ath/ath9k/*` if needed.
-   Source: https://www.kali.org/docs/nethunter/nethunter-kernel-1-patching/
-   Port manually, test with ath9k_htc adapter; do not blind-apply.
-2. **HID gadget** — already `CONFIG_USB_CONFIGFS_F_HID=y` in stock
-   defconfig; verify `/config/usb_gadget` hid function at runtime.
+1. **0001-mac80211-injection.patch** — aircrack wl_frag+ack style:
+   injected frames keep userspace sequence/fragment numbers and are
+   never fragmented (`IEEE80211_TX_CTL_INJECTED` in tx_h_sequence /
+   tx_h_fragment). Generated against lineage-24.0 net/mac80211/tx.c,
+   apply-check verified. Test: external ath9k_htc/rt2800usb adapter,
+   monitor mode + aireplay-ng --test. Internal qcacld untouched.
+2. **HID gadget** — already `CONFIG_USB_CONFIGFS_F_HID=y` stock.
 3. **RTL8812AU** (optional, out-of-tree) — only if Hamza has adapter.
-
-Each patch lands here as `NNNN-name.patch` with apply check in
-`scripts/apply-config.sh` (git apply --check) before use.
+   RTL8XXXU/MT76x2U/MT7601U drivers are absent in this 5.4 tree.
