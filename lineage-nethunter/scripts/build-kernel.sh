@@ -27,9 +27,30 @@ else:
     print("extract-cert OpenSSL3 ENGINE guard applied")
 PY
 export ARCH=arm64 SUBARCH=arm64
-export CC="${CC:-clang}" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
-export CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-make O=out vendor/holi-qgki_defconfig
-make O=out -j"$(nproc)" Image.gz dtbs
+# Lineage builds this 5.4 kernel with clang/LLVM only. Exported CC=clang is
+# NOT enough: kernel Makefile assigns CC itself and overrides the environment,
+# so GCC silently built it and died on -Werror=format (cc1 in Hamza's log).
+# Force LLVM on the make command line, and fetch Android's pinned clang
+# prebuilt if the host has no clang/ld.lld.
+TC_DIR="${OSCARO_TC_DIR:-$HOME/oscaro-lineage/toolchain/clang-r487747c}"
+if command -v clang >/dev/null && command -v ld.lld >/dev/null; then
+  echo "using host clang: $(clang --version | head -1)"
+elif [ -x "$TC_DIR/bin/clang" ]; then
+  export PATH="$TC_DIR/bin:$PATH"
+  echo "using cached Android clang: $(clang --version | head -1)"
+else
+  echo "no host clang/ld.lld, fetching Android clang-r487747c prebuilt..."
+  mkdir -p "$TC_DIR"
+  curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz" \
+    | tar -xz -C "$TC_DIR"
+  export PATH="$TC_DIR/bin:$PATH"
+  echo "fetched Android clang: $(clang --version | head -1)"
+fi
+unset CC LD AR NM OBJCOPY OBJDUMP STRIP
+MAKE_LLVM=(LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
+           OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
+           CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}")
+make O=out "${MAKE_LLVM[@]}" vendor/holi-qgki_defconfig
+make O=out "${MAKE_LLVM[@]}" -j"$(nproc)" Image.gz dtbs
 ls -lh out/arch/arm64/boot/Image.gz
 echo "OK kernel built. Next: repack into exact-build boot.img (L1), do not flash vendor_boot."
