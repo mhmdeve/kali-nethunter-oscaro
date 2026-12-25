@@ -58,6 +58,7 @@ MAKE_LLVM=(LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
 if [ "${OSCARO_STOCK:-0}" = 1 ]; then echo "OSCARO_STOCK=1: skipping NetHunter config/patches";
 else bash "$HERE/scripts/apply-config.sh" "$KERNEL"; bash "$HERE/scripts/check-config.sh"; fi
 make O=out "${MAKE_LLVM[@]}" vendor/holi-qgki_defconfig
-make O=out "${MAKE_LLVM[@]}" -j"$(nproc)" Image.gz dtbs
+make O=out "${MAKE_LLVM[@]}" -j"$(nproc)" Image.gz dtbs modules
+echo "in-tree modules built:"; find out -name '*.ko' | sort
 ls -lh out/arch/arm64/boot/Image.gz
 echo "OK NetHunter kernel built (L2). Next: repack-boot.sh + flash-boot.sh, do not flash vendor_boot."

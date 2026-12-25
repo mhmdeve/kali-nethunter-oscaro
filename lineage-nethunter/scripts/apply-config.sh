@@ -10,6 +10,14 @@ grep -v '^#' "$HERE/config/nethunter.fragment" | grep -E '^CONFIG_' | while IFS=
   elif grep -q "^# $k is not set" "$DEF"; then sed -i "s|^# $k is not set|$k=$v|" "$DEF";
   else echo "$k=$v" >> "$DEF"; fi
 done
+# Unmerge ABI-breaking configs merged by older fragment versions:
+# vendor_dlkm modules (adsp/apr/q6/machine/camera/rmnet) are not rebuilt
+# by us and CONFIG_MODVERSIONS=y rejects them on CRC mismatch.
+for c in USER_NS SYSVIPC POSIX_MQUEUE PID_NS DEVTMPFS FHANDLE NF_TABLES \
+         MEDIA_SDR_SUPPORT MEDIA_DIGITAL_TV_SUPPORT VIDEO_V4L2 DVB_CORE \
+         DVB_USB_V2 I2C_MUX DVB_USB_RTL28XXU USB_AIRSPY USB_HACKRF USB_MSI2500; do
+  sed -i "s|^CONFIG_$c=y|# CONFIG_$c is not set|" "$DEF"
+done
 for p in "$HERE"/patches/*.patch; do
   [ -e "$p" ] || continue
   if git -C "$KERNEL" apply --reverse --check "$p" 2>/dev/null; then echo "already applied $p";

@@ -39,3 +39,20 @@ HID gadget by default, enable via USB Arsenal). Wi-Fi driver patches
    this exact qcacld version and boot-tested separately: it touches the
    internal Wi-Fi driver, so a bad apply breaks normal Wi-Fi. Do it as
    its own build after the config batch below is proven booting.
+
+## Vendor module ABI / ADSP audio (2026-12-25)
+Log: adsprpcd/audioadsprpcd/sscrpcd loop `apps_dev_init failed errno
+No such device`, AudioSystem listAudioPorts failed. Cause: vendor_dlkm
+modules (adsp_loader_dlkm, apr_dlkm, q6_dlkm, machine_dlkm, camera,
+rmnet -- device modules.load) are built by Lineage against stock
+config and NOT rebuilt by build-kernel.sh; stock CONFIG_MODVERSIONS=y
+rejects them when NetHunter fragment configs change symbol CRCs, so
+ADSP never loads. Fix: fragment drops core ABI configs
+(USER_NS/SYSVIPC/POSIX_MQUEUE/PID_NS/DEVTMPFS/FHANDLE/NF_TABLES and
+SDR/media block -> config/nethunter-optional.fragment), apply-config
+unmerges them from already-merged defconfigs, CONFIG_MODULE_FORCE_LOAD=y
++ patches/0002-module-force-load-vendor-crc.patch loads vendor modules
+with taint on CRC mismatch instead of rejecting. build-kernel.sh now
+also builds in-tree modules. Verify after flash:
+`adb shell su -c 'dmesg | grep -iE "disagrees|adsp|fastrpc"'` and
+`adb shell lsmod | grep -E 'adsp|apr|q6|machine'`, then play audio.

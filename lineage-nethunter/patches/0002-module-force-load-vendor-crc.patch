@@ -1,0 +1,21 @@
+--- a/kernel/module.c	2026-12-25 17:17:38.635041605 +0000
++++ b/kernel/module.c	2026-12-25 17:17:38.813104628 +0000
+@@ -1343,9 +1343,16 @@
+ 	return 1;
+ 
+ bad_version:
+-	pr_warn("%s: disagrees about version of symbol %s\n",
++	/* oscaro NetHunter: vendor_dlkm modules (adsp/apr/q6/machine/
++	 * camera/rmnet) are built by Lineage against stock config and
++	 * not rebuilt by us. Leaf NetHunter driver configs can change
++	 * symbol CRCs without changing the structs those modules use
++	 * (core ABI configs are kept out of the fragment). Load with
++	 * taint instead of rejecting: rejection kills ADSP/audio
++	 * (fastrpc "No such device" loop). Needs MODULE_FORCE_LOAD. */
++	pr_warn("%s: disagrees about version of symbol %s, force loading (oscaro)\n",
+ 	       info->name, symname);
+-	return 0;
++	return try_to_force_load(mod, symname) == 0;
+ }
+ 
+ static inline int check_modstruct_version(const struct load_info *info,
