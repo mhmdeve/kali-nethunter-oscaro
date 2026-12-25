@@ -81,6 +81,14 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 2>&1
 systemctl --user start gsd-power.service gsd-media-keys.service 2>&1 || echo "WARN gsd-power start failed (gnome-settings-daemon missing? oscaro-fix-bt-brightness)"
 systemctl --user --no-pager status gsd-power.service 2>&1 | head -5
 loginctl list-sessions --no-legend 2>&1 | head -5
+# M5.74 no phosh home: lockscreen seen, unlock -> login.
+# Disable lock/blank + auto-unlock session (single-user
+# Kali, PIN/PAM unlock path was bouncing to login).
+gsettings set org.gnome.desktop.screensaver lock-enabled false 2>&1
+gsettings set org.gnome.desktop.screensaver idle-activation-enabled false 2>&1
+gsettings set org.gnome.desktop.session idle-delay 0 2>&1
+( for i in 1 2 3 4 5 6; do sleep 3; loginctl unlock-sessions 2>&1; done ) &
+echo "oscaro M5.74 phosh lock disabled + auto-unlock"
 /usr/bin/squeekboard &
 echo "squeekboard pid $!"
 # M5.73 phosh crash (unlock/clock-jump) used to exit session ->
@@ -278,6 +286,43 @@ ln -sf /lib/systemd/system/bluetooth.service \
 # service (bluetoothd alone left hci0 down, Hamza log).
 mkdir -p "$R/etc/bluetooth"
 printf '[General]\nAutoEnable=true\n[Policy]\nAutoEnable=true\n' > "$R/etc/bluetooth/main.conf"
+# M5.74 BT EOPNOTSUPP(95) root cause (mainline traced):
+# qca_check_bdaddr: chip BD == generic crnv21.bin NVM BD tag
+# -> HCI_QUIRK_USE_BDADDR_PROPERTY, no local-bd-address in DT
+# -> HCI_UNCONFIGURED -> hciconfig up = -EOPNOTSUPP, DOWN RAW,
+# no default controller. Fix = mgmt SET_PUBLIC_ADDRESS
+# (btmgmt public-addr) with persistent per-device address
+# derived from machine-id (never hard-coded in repo), then
+# kernel clears UNCONFIGURED + queues power_on.
+cat > "$R/usr/local/sbin/oscaro-bt-up" <<'EOBTUP'
+#!/bin/sh
+# oscaro-bt-up: configure BD addr + power hci0 (root, idempotent)
+set +e
+rfkill unblock bluetooth 2>/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
+mkdir -p /var/lib/oscaro
+ADDR=$(cat /var/lib/oscaro/bt-public-addr 2>/dev/null)
+if [ -z "$ADDR" ]; then
+  H=$(cat /etc/machine-id 2>/dev/null | tr -cd '0-9a-f' | cut -c1-10)
+  [ ${#H} -lt 10 ] && H=$(od -An -tx1 -N5 /dev/urandom | tr -d ' \n')
+  ADDR=$(printf '02:%s:%s:%s:%s:%s' "$(echo $H|cut -c1-2)" "$(echo $H|cut -c3-4)" "$(echo $H|cut -c5-6)" "$(echo $H|cut -c7-8)" "$(echo $H|cut -c9-10)")
+  echo "$ADDR" > /var/lib/oscaro/bt-public-addr; sync
+fi
+echo "oscaro-bt-up addr=$ADDR"
+if command -v btmgmt >/dev/null 2>&1; then
+  btmgmt --index 0 public-addr "$ADDR" 2>&1
+  sleep 1
+  btmgmt --index 0 power on 2>&1
+else
+  echo "ERROR btmgmt missing (bluez): oscaro-fix-bt-brightness"
+fi
+for i in 1 2 3 4 5; do hciconfig hci0 up 2>&1 && break; sleep 1; done
+bluetoothctl power on 2>&1
+hciconfig -a 2>&1
+bluetoothctl show 2>&1 | head -8
+exit 0
+EOBTUP
+chmod 755 "$R/usr/local/sbin/oscaro-bt-up"
 cat > "$R/etc/systemd/system/oscaro-bt-up.service" <<'EOBTU'
 [Unit]
 Description=Oscar o Bluetooth hci0 up
@@ -285,7 +330,7 @@ After=bluetooth.service
 Wants=bluetooth.service
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'rfkill unblock bluetooth; for i in 1 2 3 4 5 6 7 8 9 10; do hciconfig hci0 up && break; sleep 1; done; bluetoothctl power on; hciconfig -a'
+ExecStart=/usr/local/sbin/oscaro-bt-up
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
@@ -535,11 +580,8 @@ rfkill unblock bluetooth 2>/dev/null
 systemctl start bluetooth.service 2>/dev/null
 # M5.70: hci0 QCA setup completed but DOWN RAW, no default
 # controller (Hamza): bluetoothd never powered it. Force up.
-for i in 1 2 3 4 5; do
-  hciconfig hci0 up 2>&1 && break
-  sleep 1
-done
-bluetoothctl power on 2>&1
+# M5.74 UNCONFIGURED BD addr fix (see oscaro-bt-up)
+/usr/local/sbin/oscaro-bt-up 2>&1
 hciconfig -a 2>&1
 bluetoothctl show 2>&1
 [ "$1" = "--scan" ] && timeout 15 bluetoothctl scan on 2>&1
