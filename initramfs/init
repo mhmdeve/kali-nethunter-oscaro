@@ -1541,6 +1541,13 @@ EOK
       cat > /mnt/root/usr/local/sbin/oscaro-session-launcher <<'EOL2'
 #!/bin/sh
 SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
+# M5.71 never black: backlight restore + log verdict
+for b in /sys/class/backlight/*/brightness; do
+  [ -e "$b" ] || continue
+  cur=$(cat "$b" 2>/dev/null); max=$(cat "${b%brightness}max_brightness" 2>/dev/null)
+  echo "oscaro-gui backlight cur=$cur max=$max sel=$SEL date=$(date -u)" >>/var/log/oscaro-phosh.log 2>/dev/null
+  [ "${cur:-0}" = 0 ] && [ -n "$max" ] && echo $((max*80/100)) > "$b" 2>/dev/null
+done
 case "$SEL" in
   plasma|kde) exec /usr/local/sbin/oscaro-plasma-session ;;
   *) exec /usr/local/sbin/oscaro-phosh-debug ;;
@@ -1566,8 +1573,8 @@ EOS2
 [Unit]
 After=seatd.service systemd-user-sessions.service
 Wants=seatd.service
-StartLimitIntervalSec=120
-StartLimitBurst=3
+StartLimitIntervalSec=0
+# M5.71 no start-limit: 3 fast phoc crashes = dead GUI forever
 [Service]
 User=kali
 ExecStart=
@@ -1743,8 +1750,28 @@ EOCB
       chmod 755 /mnt/root/usr/local/sbin/oscaro-color-bars
       echo "color-bars-verify:"; ls -l /mnt/root/usr/local/sbin/oscaro-color-bars
       rm -f /mnt/root/etc/systemd/system/multi-user.target.wants/oscaro-watchdog.service
-      mkdir -p /mnt/root/etc/systemd/system/graphical.target.wants
+      # M5.71 GUI boot parity (overlay had it, init did not):
+      # default.target must be graphical or phosh.service in
+      # graphical.target.wants never starts = no main screen.
+      mkdir -p /mnt/root/etc/systemd/system/graphical.target.wants /mnt/root/etc/systemd/system/multi-user.target.wants
       ln -sf /usr/lib/systemd/system/phosh.service /mnt/root/etc/systemd/system/graphical.target.wants/phosh.service
+      ln -sf /usr/lib/systemd/system/seatd.service /mnt/root/etc/systemd/system/multi-user.target.wants/seatd.service 2>/dev/null || true
+      ln -sf graphical.target /mnt/root/etc/systemd/system/default.target
+      rm -f /mnt/root/etc/systemd/system/display-manager.service
+      ln -sf /dev/null /mnt/root/etc/systemd/system/gdm3.service
+      ln -sf /dev/null /mnt/root/etc/systemd/system/gdm.service
+      echo "OSCARO M5.71 default.target=graphical seatd enabled gdm masked sel=$(cat /mnt/root/etc/oscaro-session 2>/dev/null)" | tee /dev/kmsg
+      cat > /mnt/root/usr/local/sbin/oscaro-gui-log <<'EOGL'
+#!/bin/sh
+echo "== session =="; cat /etc/oscaro-session; ls -l /etc/systemd/system/default.target
+systemctl status phosh.service seatd.service --no-pager 2>&1 | head -40
+echo "== procs =="; pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || true
+echo "== dri/backlight/date =="; ls -l /dev/dri/ /etc/oscaro-gpu-ok 2>&1; cat /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness 2>&1; date -u; hwclock -r 2>&1
+echo "== phosh log =="; tail -n 60 /var/log/oscaro-phosh.log
+echo "== plasma log =="; tail -n 30 /var/log/oscaro-plasma.log
+echo "== journal =="; journalctl -b -u phosh -u seatd --no-pager 2>&1 | tail -n 60
+EOGL
+      chmod 755 /mnt/root/usr/local/sbin/oscaro-gui-log
       echo "override-verify:"; cat /mnt/root/etc/systemd/system/phosh.service.d/oscaro.conf; ls -l /mnt/root/usr/local/sbin/oscaro-phosh-debug /mnt/root/usr/local/sbin/oscaro-phosh-session
       echo "M5.14 init override applied" >> /mnt/root/var/log/oscaro-phosh.log; chmod 666 /mnt/root/var/log/oscaro-phosh.log
       echo "OSCARO M5.14 phosh debug patched, log=/var/log/oscaro-phosh.log"

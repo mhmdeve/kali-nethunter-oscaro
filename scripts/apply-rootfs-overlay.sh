@@ -171,6 +171,13 @@ EOK
       cat > "$R/usr/local/sbin/oscaro-session-launcher" <<'EOL2'
 #!/bin/sh
 SEL=$(cat /etc/oscaro-session 2>/dev/null || echo phosh)
+# M5.71 never black: backlight restore + log verdict
+for b in /sys/class/backlight/*/brightness; do
+  [ -e "$b" ] || continue
+  cur=$(cat "$b" 2>/dev/null); max=$(cat "${b%brightness}max_brightness" 2>/dev/null)
+  echo "oscaro-gui backlight cur=$cur max=$max sel=$SEL date=$(date -u)" >>/var/log/oscaro-phosh.log 2>/dev/null
+  [ "${cur:-0}" = 0 ] && [ -n "$max" ] && echo $((max*80/100)) > "$b" 2>/dev/null
+done
 case "$SEL" in
   plasma|kde) exec /usr/local/sbin/oscaro-plasma-session ;;
   *) exec /usr/local/sbin/oscaro-phosh-debug ;;
@@ -196,8 +203,8 @@ cat > "$R/etc/systemd/system/phosh.service.d/oscaro.conf" <<'EOP'
 [Unit]
 After=seatd.service systemd-user-sessions.service
 Wants=seatd.service
-StartLimitIntervalSec=120
-StartLimitBurst=3
+StartLimitIntervalSec=0
+# M5.71 no start-limit: 3 fast phoc crashes = dead GUI forever
 [Service]
 User=kali
 ExecStart=
@@ -837,6 +844,17 @@ mkdir -p "$R/etc/systemd/system/graphical.target.wants" "$R/etc/systemd/system/m
 ln -sf /usr/lib/systemd/system/phosh.service "$R/etc/systemd/system/graphical.target.wants/phosh.service"
 ln -sf /usr/lib/systemd/system/seatd.service "$R/etc/systemd/system/multi-user.target.wants/seatd.service" 2>/dev/null || true
 ln -sf /usr/lib/systemd/system/NetworkManager.service "$R/etc/systemd/system/multi-user.target.wants/NetworkManager.service" 2>/dev/null || true
+cat > "$R/usr/local/sbin/oscaro-gui-log" <<'EOGL'
+#!/bin/sh
+echo "== session =="; cat /etc/oscaro-session; ls -l /etc/systemd/system/default.target
+systemctl status phosh.service seatd.service --no-pager 2>&1 | head -40
+echo "== procs =="; pgrep -a 'phoc|phosh|kwin|plasmashell|seatd' || true
+echo "== dri/backlight/date =="; ls -l /dev/dri/ /etc/oscaro-gpu-ok 2>&1; cat /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness 2>&1; date -u; hwclock -r 2>&1
+echo "== phosh log =="; tail -n 60 /var/log/oscaro-phosh.log
+echo "== plasma log =="; tail -n 30 /var/log/oscaro-plasma.log
+echo "== journal =="; journalctl -b -u phosh -u seatd --no-pager 2>&1 | tail -n 60
+EOGL
+chmod 755 "$R/usr/local/sbin/oscaro-gui-log"
 ln -sf graphical.target "$R/etc/systemd/system/default.target"
 rm -f "$R/etc/systemd/system/multi-user.target.wants/oscaro-watchdog.service"
 # gdm3 pulled by gnome-session deps: Phosh is the shell, gdm must not run
