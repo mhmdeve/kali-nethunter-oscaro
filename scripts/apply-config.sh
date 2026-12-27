@@ -40,6 +40,20 @@ if f.exists():
         f.write_text(s)
         print("repaired qcacld wma_utils resp declaration location")
 PYEOF
+# Repair qcacld frame-inject enum cast (2026-12-27): WMI_HOST_MODE_* is
+# WMI_HOST_WLAN_PHY_MODE, channel.phy_mode is enum wlan_phymode; clang
+# -Werror=implicit-enum-enum-cast. Convert via wma_fw_to_host_phymode().
+python3 - "$KERNEL" <<'PYEOF'
+import pathlib, sys
+f = pathlib.Path(sys.argv[1])/"drivers/staging/qcacld-3.0/core/wma/src/wma_frame_inject.c"
+if f.exists():
+    s = f.read_text()
+    old = "vstart.channel.phy_mode   = (chanfreq < 4000) ? WMI_HOST_MODE_11G : WMI_HOST_MODE_11A;"
+    new = "vstart.channel.phy_mode   = wma_fw_to_host_phymode((chanfreq < 4000) ? WMI_HOST_MODE_11G : WMI_HOST_MODE_11A);"
+    if old in s:
+        f.write_text(s.replace(old, new))
+        print("repaired qcacld wma_frame_inject phy_mode enum conversion")
+PYEOF
 for p in "$HERE"/patches/*.patch; do
   [ -e "$p" ] || continue
   if git -C "$KERNEL" apply --reverse --check "$p" 2>/dev/null; then echo "already applied $p";
