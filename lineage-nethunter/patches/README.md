@@ -18,7 +18,7 @@ HID gadget by default, enable via USB Arsenal). Wi-Fi driver patches
 |---|---|
 | HID gadget | Stock `CONFIG_USB_CONFIGFS_F_HID=y` + mass-storage + NCM. No patch needed (>4.x). Enable in NetHunter USB Arsenal. |
 | USB gadget extras | Added RNDIS + ECM configfs (BadUSB/EvilTwin USB networking). |
-| External Wi-Fi | mac80211 injection patch 0001 + ath9k_htc, rt2800usb, rtl8187, zd1211rw, mt76x0u, **mt76x2u, mt7601u, rtl8xxxu** (these DO exist in lineage-24.0 5.4 — earlier "absent" note was wrong, corrected). |
+| External Wi-Fi | mac80211 injection patch 0001 + ath9k_htc, rt2800usb, rtl8187, zd1211rw, mt76x0u, **mt76x2u, mt7601u, rtl8xxxu** (these DO exist in lineage-24.0 5.4). Vendor gates WLAN_VENDOR_* required or oldconfig drops them silently (2026-12-27 RTL8192EU 0bda:818b no probe). Firmware via scripts/install-wifi-firmware.sh (Magisk overlay /vendor/firmware). |
 | Internal Wi-Fi | qcacld-3.0 already advertises monitor mode (`NL80211_IFTYPE_MONITOR`, set_monitor_mode in wlan_hdd_cfg80211.c) — test `iw dev wlan0 set type monitor`. Injection needs the official qcacld patch (below), not yet applied. |
 | Bluetooth | Stock RFCOMM/HIDP/HCIUART(QCA). Added BTUSB (external dongle), BNEP, HCIVHCI. |
 | CAN (CARsenal) | CAN core/raw/BCM/GW + gs_usb, peak_usb, 8dev, kvaser, ems, esd_usb2, mcba, ucan. |
@@ -33,7 +33,9 @@ HID gadget by default, enable via USB Arsenal). Wi-Fi driver patches
 1. **0001-mac80211-injection.patch** — aircrack wl_frag+ack style:
    injected frames keep userspace sequence/fragment numbers and are
    never fragmented. Test: external adapter, monitor + aireplay-ng --test.
-   
+2. **Internal qcacld injection — applied.** Official
+   `add-qcacld-3.0-injection-5.4.patch`
+
 ## Vendor module ABI / ADSP audio (2026-12-25)
 Log: adsprpcd/audioadsprpcd/sscrpcd loop `apps_dev_init failed errno
 No such device`, AudioSystem listAudioPorts failed. Cause: vendor_dlkm

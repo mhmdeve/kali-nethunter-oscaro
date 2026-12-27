@@ -5,6 +5,14 @@
 # MAC80211, CFG80211, NAMESPACES, BT_RFCOMM, BT_HIDP, TUN, WIREGUARD.
 
 # --- External USB Wi-Fi (monitor/injection adapters) ---
+# Vendor gates FIRST: without them oldconfig silently drops the leaf
+# drivers below (2026-12-27: RTL8192EU 0bda:818b never probed,
+# CONFIG_WLAN_VENDOR_REALTEK was not set, RTL8XXXU dropped).
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_WLAN_VENDOR_RALINK=y
+CONFIG_WLAN_VENDOR_REALTEK=y
+CONFIG_WLAN_VENDOR_MEDIATEK=y
+CONFIG_WLAN_VENDOR_ZYDAS=y
 CONFIG_ATH9K_HTC=y
 CONFIG_ATH9K_HW=y
 CONFIG_ATH9K_COMMON=y
