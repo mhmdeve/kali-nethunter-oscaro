@@ -1,82 +1,75 @@
-# Kali NetHunter for OnePlus Nord CE 2 Lite (oscaro)
+# NetHunter for oscaro (LineageOS based)
 
-Device-specific Kali NetHunter for the OnePlus Nord CE 2 Lite 5G
-(codename **oscaro**, models CPH2381 / CPH2409, Qualcomm SM6375 /
-Snapdragon 695): **LineageOS 24.0 + custom NetHunter kernel +
-Magisk + Kali generic ARM64 full chroot**.
+Full Kali NetHunter build for OnePlus Nord CE 2 Lite 5G (**oscaro**,
+CPH2381 / CPH2409, SM6375) on top of **LineageOS**. This is the
+active development on **`main`** (2026-12-25). The paused bare-metal
+mainline-Linux Kali port lives on branch **`mainline-linux`**.
 
-Maintainer: Muhammad Hamza Mushtaq ([@mhmdeve](https://github.com/mhmdeve))
+No official NetHunter image exists for oscaro, so we build our own:
+LineageOS + NetHunter kernel (this folder) + Kali generic ARM64
+installer as Magisk module.
 
-## Branches
+## Verified sources (2026-12-25)
 
-- **`main`** — active development: LineageOS-based NetHunter
-  (this README). All Lineage NetHunter work lives in
-  [`lineage-nethunter/`](lineage-nethunter/).
-- **`mainline-linux`** — paused bare-metal Kali port (mainline
-  Linux 7.2 replacing Android, Phosh/KDE). Preserved at `b69d15d`;
-  do not mix its boot images/scripts with the Lineage route.
-- `lineage-nethunter` — merged into `main` 2026-12-25 (PR #1);
-  kept for history, develop on `main` now.
+| Piece | Source | Branch |
+|---|---|---|
+| Device tree | https://github.com/LineageOS/android_device_oneplus_oscaro | `lineage-24.0` |
+| Common tree | https://github.com/LineageOS/android_device_oneplus_sm6375-common | `lineage-24.0` |
+| **Kernel** | **https://github.com/LineageOS/android_kernel_oneplus_sm6375** | **`lineage-24.0`** |
+| Kernel version | 5.4.302 (downstream qgki) | |
+| Kernel config | `vendor/holi-qgki_defconfig` + `vendor/debugfs.config` (`TARGET_KERNEL_CONFIG` in sm6375-common BoardConfig) | |
+| Kernel path in ROM tree | `kernel/oneplus/sm6375` | |
+| LineageOS builds | https://download.lineageos.org/devices/oscaro/builds (24.0 nightly) | |
 
-> The bare-metal files at repo root (`dts/`, `config/`, `docs/`,
-> `patches/`, `scripts/`, `initramfs/`) are inherited history from
-> before the branch split. The Lineage NetHunter project is
-> `lineage-nethunter/` — use only that on `main`.
+Local checkouts used for verification: device `72187cc`,
+common `8cb8724`, kernel `a18d58d` (all `lineage-24.0`).
 
-## Status (device-proven 2026-12-25, CPH2409)
+## Already in stock Lineage kernel config
 
-- LineageOS `24.0-20261221-NIGHTLY-oscaro` (Android 17), kernel
-  `5.4.302-qgki` built from LineageOS `android_kernel_oneplus_sm6375`
-  (`lineage-24.0`) with NetHunter config: HID gadget, external USB
-  Wi-Fi (ath9k_htc, rt2800usb, rtl8xxxu, mt76, rtl8187, zd1211rw),
-  mac80211 injection patch, Bluetooth, CAN, SDR, USB serial.
-  Stock and NetHunter kernels both booted on device.
-- Magisk v31.1 root (patched NetHunter boot, slot `_b` on the test
-  device) and NetHunter app running; full chroot installing.
-- Internal Qualcomm Wi-Fi injection is **not** promised — external
-  USB adapter (OTG) is the monitor/injection target. Internal
-  qcacld injection patch is documented, not yet applied.
-- Android 17 chroot space-check bug fixed by
-  `lineage-nethunter/scripts/fix-chroot-space-check.sh`.
+Good news, `holi-qgki_defconfig` already has:
+`CONFIG_USB_CONFIGFS_F_HID=y` (HID/BadUSB), `CONFIG_MAC80211=y`,
+`CONFIG_CFG80211=y`, `CONFIG_NAMESPACES=y`, `CONFIG_BT_RFCOMM/HIDP`,
+`CONFIG_USB_CONFIGFS_ACM/NCM/MASS_STORAGE/F_FS`, `CONFIG_TUN=y`,
+`CONFIG_WIREGUARD=y`, `CONFIG_OVERLAY_FS=y`.
 
-## Easy install (other users)
+Missing / to add: external USB Wi-Fi drivers (ath9k_htc, rt2800usb,
+rtl8xxxu, mt76, rtl8187, zd1211rw), USB serial, CAN, SysV IPC,
+user/net namespaces, mac80211 injection patch. See
+`config/nethunter.fragment`.
 
-See [`lineage-nethunter/docs/EASY-INSTALL.md`](lineage-nethunter/docs/EASY-INSTALL.md).
-Release zip (`make-release.sh`) bundles only our unpatched
-`boot-nethunter.img` + scripts + guide; LineageOS, Magisk and
-NetHunter are downloaded from official sources, and every user
-patches their own boot image (PC auto-patch:
-`lineage-nethunter/scripts/patch-magisk.sh`, official Magisk
-`boot_patch.sh`/`magiskboot` from the pinned sha256-verified APK).
+## Plan
 
-## Build it yourself (PC, incremental)
+See `docs/PLAN.md`. Short version:
+
+1. Build unmodified Lineage kernel, boot it (prove toolchain/packaging).
+2. Apply `config/nethunter.fragment` + patches in `patches/`, rebuild.
+3. Package kernel into exact-build `boot.img` (or AnyKernel3 zip).
+4. Magisk root, install Kali generic ARM64 full zip as module.
+5. Test: HID, external Wi-Fi monitor/injection, BT, chroot, KeX.
+
+## Scripts
 
 ```bash
-git clone https://github.com/mhmdeve/kali-nethunter-oscaro.git
-cd kali-nethunter-oscaro   # branch main
-bash lineage-nethunter/scripts/fetch-sources.sh
-bash lineage-nethunter/scripts/build-kernel.sh
-bash lineage-nethunter/scripts/repack-boot.sh
-bash lineage-nethunter/scripts/patch-magisk.sh
-bash lineage-nethunter/scripts/flash-boot.sh --magisk
+bash lineage-nethunter/scripts/fetch-sources.sh     # clone kernel+device trees
+bash lineage-nethunter/scripts/apply-config.sh      # merge fragment + patches (idempotent)
+bash lineage-nethunter/scripts/build-kernel.sh      # build kernel (local, incremental, clang)
+bash lineage-nethunter/scripts/check-config.sh      # verify required CONFIGs
+bash lineage-nethunter/scripts/repack-boot.sh       # kernel into exact-build boot.img
+bash lineage-nethunter/scripts/patch-magisk.sh      # auto-Magisk patch on PC (official APK)
+bash lineage-nethunter/scripts/flash-boot.sh        # flash current slot [--magisk|--rollback]
+bash lineage-nethunter/scripts/prepare-nethunter.sh # download/push NetHunter minimal+rootfs
+bash lineage-nethunter/scripts/fix-chroot-space-check.sh # Android 17 chroot space-check fix
+bash lineage-nethunter/scripts/fix-media-scanner.sh # .nomedia: stop MediaScanner indexing chroot
+bash lineage-nethunter/scripts/install-chroot.sh    # manual chroot install (fallback)
+bash lineage-nethunter/scripts/make-release.sh      # easy-install release zip for other users
 ```
 
-Exact-build `boot.img` only (20261221); never flash/patch
-`vendor_boot` (Lineage Recovery lives there); no `init_boot` on
-oscaro. Charge 50%+ before flashing, keep stock
-boot/vendor_boot/dtbo/vbmeta for rollback, never relock the
-bootloader. LineageOS OTA overwrites boot (kernel + Magisk gone,
-chroot in /data survives) — rebuild/repatch for the new build.
+Release zip (v1.1): unpatched boot image + complete
+`lineage-nethunter/` tree (all scripts/docs/config/patches) +
+guide, `VERSION.txt`, `DOWNLOADS.txt`, `SHA256SUMS.txt`.
+LineageOS/Magisk/NetHunter are official downloads, never bundled;
+users patch Magisk themselves. See `docs/EASY-INSTALL.md`.
 
-## Warning
-
-Flashing custom boot images can brick your phone. Codename is
-**oscaro** only (`oscar` is a realme device; Kali `oneplus-nord`
-is a different phone). Keep a full backup and the stock firmware
-for your exact build; never erase `persist`, `modemst*`, `fsg`.
-
-## License
-
-Kernel config/patch work is GPL-2.0, matching the Linux kernel.
-Magisk, LineageOS and Kali NetHunter are their own projects,
-downloaded from their official sources, not redistributed here.
+No build/flash is done by these docs; Hamza builds locally.
+Internal Qualcomm Wi-Fi injection is not promised — external USB
+adapter is the target. Never relock bootloader.
