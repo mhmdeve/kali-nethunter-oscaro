@@ -18,6 +18,28 @@ for c in USER_NS SYSVIPC POSIX_MQUEUE PID_NS DEVTMPFS FHANDLE NF_TABLES \
          DVB_USB_V2 I2C_MUX DVB_USB_RTL28XXU USB_AIRSPY USB_HACKRF USB_MSI2500; do
   sed -i "s|^CONFIG_$c=y|# CONFIG_$c is not set|" "$DEF"
 done
+# Repair qcacld patch misapply (2026-12-27): old wma_utils.c hunk context
+# matched wma_mon_mlme_vdev_stop_send, so resp decl landed there while use
+# landed in wma_mon_mlme_vdev_down_send (resp undeclared build error).
+# Move decl to down_send; idempotent, no-op on pristine/correct trees.
+python3 - "$KERNEL" <<'PYEOF'
+import pathlib, sys
+f = pathlib.Path(sys.argv[1])/"drivers/staging/qcacld-3.0/core/wma/src/wma_utils.c"
+if f.exists():
+    s = f.read_text()
+    stop = s.find("wma_mon_mlme_vdev_stop_send")
+    down = s.find("wma_mon_mlme_vdev_down_send")
+    decl = "\tstruct del_bss_resp *resp;\n"
+    if stop != -1 and down != -1 and decl in s[stop:down] and decl not in s[down:down+800]:
+        s = s[:stop] + s[stop:down].replace(decl, "", 1) + s[down:]
+        down = s.find("wma_mon_mlme_vdev_down_send")
+        anchor = "\tQDF_STATUS status;\n"
+        i = s.find(anchor, down)
+        assert i != -1, "wma_utils down_send anchor missing"
+        s = s[:i+len(anchor)] + decl + s[i+len(anchor):]
+        f.write_text(s)
+        print("repaired qcacld wma_utils resp declaration location")
+PYEOF
 for p in "$HERE"/patches/*.patch; do
   [ -e "$p" ] || continue
   if git -C "$KERNEL" apply --reverse --check "$p" 2>/dev/null; then echo "already applied $p";
