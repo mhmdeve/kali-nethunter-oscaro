@@ -33,13 +33,7 @@ HID gadget by default, enable via USB Arsenal). Wi-Fi driver patches
 1. **0001-mac80211-injection.patch** — aircrack wl_frag+ack style:
    injected frames keep userspace sequence/fragment numbers and are
    never fragmented. Test: external adapter, monitor + aireplay-ng --test.
-2. **Internal qcacld injection — NOT yet applied.** Official
-   `add-qcacld-3.0-injection-5.4.patch` (~13.9k lines, frame-inject
-   vendor commands in qcacld-3.0). It must be reviewed/applied against
-   this exact qcacld version and boot-tested separately: it touches the
-   internal Wi-Fi driver, so a bad apply breaks normal Wi-Fi. Do it as
-   its own build after the config batch below is proven booting.
-
+   
 ## Vendor module ABI / ADSP audio (2026-12-25)
 Log: adsprpcd/audioadsprpcd/sscrpcd loop `apps_dev_init failed errno
 No such device`, AudioSystem listAudioPorts failed. Cause: vendor_dlkm
